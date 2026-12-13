@@ -309,7 +309,7 @@ describe("App", () => {
     ]);
   });
 
-  it("shift-selects several tasks and completes them in one batch", async () => {
+  it("ctrl-selects several tasks and completes them in one batch", async () => {
     const first = makeTask({
       id: "11111111-1111-4111-8111-111111111111",
       title: "Первая",
@@ -333,8 +333,8 @@ describe("App", () => {
     await flushPromises();
 
     const rows = wrapper.findAll(".task-drag");
-    await rows[0].trigger("click", { shiftKey: true });
-    await rows[1].trigger("click", { shiftKey: true });
+    await rows[0].trigger("click", { ctrlKey: true });
+    await rows[1].trigger("click", { ctrlKey: true });
     expect(wrapper.text()).toContain("Выбрано: 2");
     expect(wrapper.findAll(".task-row.is-selected")).toHaveLength(2);
 
@@ -348,7 +348,7 @@ describe("App", () => {
     expect(wrapper.find(".selection-bar").exists()).toBe(false);
   });
 
-  it("shift-deletes several tasks through the undo queue", async () => {
+  it("ctrl-deletes several tasks through the undo queue", async () => {
     const first = makeTask({
       id: "11111111-1111-4111-8111-111111111111",
       title: "Первая",
@@ -372,8 +372,8 @@ describe("App", () => {
     await flushPromises();
 
     const rows = wrapper.findAll(".task-drag");
-    await rows[0].trigger("click", { shiftKey: true });
-    await rows[1].trigger("click", { shiftKey: true });
+    await rows[0].trigger("click", { ctrlKey: true });
+    await rows[1].trigger("click", { ctrlKey: true });
     await wrapper.get(".selection-action.danger").trigger("click");
 
     expect(wrapper.findAll(".undo-toast")).toHaveLength(2);

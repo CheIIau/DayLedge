@@ -83,9 +83,9 @@ describe("AllTasksView", () => {
     expect(wrapper.findAll(".template-row")).toHaveLength(1);
   });
 
-  it("shift-clicks a template row for multi-selection", async () => {
+  it("ctrl-clicks a template row for multi-selection", async () => {
     const wrapper = mount(AllTasksView, { props: { tasks: [makeTask()] } });
-    await wrapper.get(".template-row").trigger("click", { shiftKey: true });
+    await wrapper.get(".template-row").trigger("click", { ctrlKey: true });
     expect(wrapper.emitted("select")?.[0]).toEqual([
       "11111111-1111-4111-8111-111111111111",
       true,

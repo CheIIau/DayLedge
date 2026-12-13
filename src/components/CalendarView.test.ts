@@ -90,9 +90,9 @@ describe("CalendarView", () => {
     expect(wrapper.get('[role="checkbox"]').attributes("disabled")).toBeDefined();
   });
 
-  it("shift-clicks a task row for multi-selection", async () => {
+  it("ctrl-clicks a task row for multi-selection", async () => {
     const wrapper = mountCalendar();
-    await wrapper.get(".task-row").trigger("click", { shiftKey: true });
+    await wrapper.get(".task-row").trigger("click", { ctrlKey: true });
     expect(wrapper.emitted("selectTask")?.[0]).toEqual([
       "11111111-1111-4111-8111-111111111111",
       true,

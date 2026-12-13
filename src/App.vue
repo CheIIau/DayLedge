@@ -570,8 +570,8 @@ function clearSelection(): void {
   if (selectedTaskIds.value.length > 0) selectedTaskIds.value = [];
 }
 
-function toggleTaskSelection(id: string, shiftKey: boolean): void {
-  if (!shiftKey) return;
+function toggleTaskSelection(id: string, ctrlKey: boolean): void {
+  if (!ctrlKey) return;
   const next = new Set(selectedTaskIds.value);
   if (next.has(id)) next.delete(id);
   else next.add(id);

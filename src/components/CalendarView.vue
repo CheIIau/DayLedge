@@ -32,7 +32,7 @@ const emit = defineEmits<{
   toggle: [view: TaskView];
   edit: [task: Task];
   delete: [task: Task];
-  selectTask: [id: string, shiftKey: boolean];
+  selectTask: [id: string, ctrlKey: boolean];
 }>();
 
 const { t } = useI18n();
@@ -51,7 +51,7 @@ function isSelected(id: string): boolean {
 function onRowClick(event: MouseEvent, id: string): void {
   const target = event.target as HTMLElement | null;
   if (target?.closest("button, input, textarea, select, a")) return;
-  emit("selectTask", id, event.shiftKey);
+  emit("selectTask", id, event.ctrlKey);
 }
 
 interface CalendarCell {

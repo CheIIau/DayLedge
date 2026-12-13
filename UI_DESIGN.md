@@ -105,7 +105,7 @@ The accent trio is overridden at runtime when the user picks a custom accent in 
   - Optional metadata row (`11.5px`, `var(--text-secondary)`): clock icon + `09:00`, recurrence icon + `Ежедн.` / `Пн, Ср`, or red `Просрочено` / `Overdue` pill.
 - Right (visible on row hover/focus-within to keep the widget visually clean): subtle `Edit` and `Delete` icon buttons.
 - Right-click opens a custom context menu (`Edit`, `Move to today/tomorrow` for one-off tasks, `Skip today` for recurring tasks, `Mark important/normal`, `Delete`); the native WebView2 menu is suppressed outside text inputs.
-- Shift-click toggles multi-selection; selected rows get an accent outline and a compact bottom action bar offers bulk complete/undo-complete/delete with a count. Bulk completion is disabled where the occurrence cannot be completed (Tomorrow/future dates and All task templates).
+- Ctrl-click toggles multi-selection; selected rows get an accent outline and a compact bottom action bar offers bulk complete/undo-complete/delete with a count. Bulk completion is disabled where the occurrence cannot be completed (Tomorrow/future dates and All task templates).
 - Active rows without a reminder can be dragged to reorder; completed, overdue, and reminder-timed rows keep their automatic order.
 - One tag per task: a compact icon+name chip plus a subtle row tint from the tag's palette color. Important tasks show a small flag before the title and sort above normal tasks within their group.
 

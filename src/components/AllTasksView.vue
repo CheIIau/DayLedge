@@ -17,7 +17,7 @@ const emit = defineEmits<{
   add: [];
   edit: [task: Task];
   delete: [task: Task];
-  select: [id: string, shiftKey: boolean];
+  select: [id: string, ctrlKey: boolean];
 }>();
 
 const { t } = useI18n();
@@ -76,7 +76,7 @@ function isSelected(id: string): boolean {
 function onRowClick(event: MouseEvent, id: string): void {
   const target = event.target as HTMLElement | null;
   if (target?.closest("button, input, textarea, select, a")) return;
-  emit("select", id, event.shiftKey);
+  emit("select", id, event.ctrlKey);
 }
 </script>
 

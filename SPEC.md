@@ -201,7 +201,7 @@ Within Today / selected date:
    - Clean scrollable task list with checkboxes, subtle recurrence badge (e.g., `Ежедн.` / `Daily`, `Пн, Ср`, `09:00`), overdue pill if applicable, hover edit/delete icons.
    - Deleting shows a 5-second undo toast; right-click opens a custom task context menu (edit, move one-off to today/tomorrow, skip a recurring occurrence, toggle priority, delete) instead of the WebView2 native menu.
    - Each task can have one tag (icon + palette color); important tasks show a flag and sort above normal ones. Tags and priority are edited in the task modal.
-   - Shift-click selects multiple rows and shows a bulk action bar for completing, un-completing, or deleting the selected tasks. Bulk completion is only available for actionable days (Today and past/today calendar days).
+   - Ctrl-click selects multiple rows and shows a bulk action bar for completing, un-completing, or deleting the selected tasks. Bulk completion is only available for actionable days (Today and past/today calendar days).
    - All Tasks view has title/notes search, tag filter, and all/active/archived filters.
    - Settings has a compact tag manager: rename, pick an icon, pick a palette color, add/delete tags.
    - Empty state when all tasks are done or none exist.
