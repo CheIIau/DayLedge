@@ -78,6 +78,8 @@ describe("SettingsView", () => {
     ]);
 
     await wrapper.get('[aria-label="Удалить тег"]').trigger("click");
+    expect(wrapper.emitted("deleteTag")).toBeUndefined();
+    await wrapper.get('[aria-label="Подтвердить удаление тега"]').trigger("click");
     expect(wrapper.emitted("deleteTag")?.[0]).toEqual([tag.id]);
 
     await wrapper.get(".tag-add .tag-name").setValue("Новый");

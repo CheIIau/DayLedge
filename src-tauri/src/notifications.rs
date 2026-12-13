@@ -60,35 +60,37 @@ fn complete_from_toast(app: &AppHandle, task_id: Uuid, logical_date: NaiveDate) 
     let _ = app.emit("state-updated", ());
 }
 
-fn schedule_snooze(
-    app: AppHandle,
-    task_id: Uuid,
-    title: String,
-    reminder_time: NaiveTime,
-    logical_date: NaiveDate,
-    language: Language,
-) {
+fn schedule_snooze(app: AppHandle, task_id: Uuid, logical_date: NaiveDate) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(10 * 60)).await;
-        let should_send = {
+        let payload = {
             let Some(state) = app.try_state::<AppState>() else {
                 return;
             };
             let data = state.lock_data();
             if !data.settings.notifications_enabled {
-                false
+                None
             } else {
                 let today = engine::logical_date(Local::now(), data.settings.day_start_hour);
-                data.task(task_id).is_some_and(|task| {
-                    !task.archived
-                        && engine::task_view_on_at(&data, task, logical_date, today)
-                            .is_some_and(|view| !view.completed)
+                data.task(task_id).and_then(|task| {
+                    if task.archived {
+                        return None;
+                    }
+                    let view = engine::task_view_on_at(&data, task, logical_date, today)?;
+                    if view.completed {
+                        return None;
+                    }
+                    Some((
+                        task.title.clone(),
+                        task.reminder_time?,
+                        data.settings.language,
+                    ))
                 })
             }
         };
-        if !should_send {
+        let Some((title, reminder_time, language)) = payload else {
             return;
-        }
+        };
         if let Err(error) =
             send_reminder(&app, task_id, &title, reminder_time, logical_date, language)
         {
@@ -109,7 +111,6 @@ pub fn send_reminder(
     let body = format!("{} · {}", reminder_time.format("%H:%M"), title);
     let (done, snooze) = action_labels(language);
     let app_for_action = app.clone();
-    let title_owned = title.to_string();
 
     Toast::new(APP_ID)
         .title(header(language))
@@ -120,14 +121,7 @@ pub fn send_reminder(
         .on_activated(move |action| {
             match action.as_deref() {
                 Some("done") => complete_from_toast(&app_for_action, task_id, logical_date),
-                Some("snooze") => schedule_snooze(
-                    app_for_action.clone(),
-                    task_id,
-                    title_owned.clone(),
-                    reminder_time,
-                    logical_date,
-                    language,
-                ),
+                Some("snooze") => schedule_snooze(app_for_action.clone(), task_id, logical_date),
                 _ => crate::win_dwm::focus_window(&app_for_action),
             }
             Ok(())

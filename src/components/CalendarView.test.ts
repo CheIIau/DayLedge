@@ -70,4 +70,23 @@ describe("CalendarView", () => {
     expect(wrapper.get('[role="checkbox"]').attributes("disabled")).toBeDefined();
     expect(formatLongDate("2026-12-14")).toContain("14");
   });
+
+  it("disables future recurring toggles until their day", () => {
+    const wrapper = mountCalendar({
+      selected: "2026-12-14",
+      day: makeDayView({
+        date: "2026-12-14",
+        tasks: [
+          makeTaskView({
+            task: makeTask({
+              title: "Ежедневно",
+              recurrence: { type: "daily" },
+            }),
+          }),
+        ],
+        total_count: 1,
+      }),
+    });
+    expect(wrapper.get('[role="checkbox"]').attributes("disabled")).toBeDefined();
+  });
 });

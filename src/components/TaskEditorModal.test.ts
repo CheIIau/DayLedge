@@ -76,7 +76,7 @@ describe("TaskEditorModal", () => {
     expect((wrapper.get("#once-date").element as HTMLInputElement).value).toBe("");
   });
 
-  it("starts a new recurring task today, not on the anchor date", async () => {
+  it("starts a new recurring task on the anchor date", async () => {
     const wrapper = mountEditor({ initialDate: "2026-12-18" });
     await wrapper.get("#task-title").setValue("Полить цветы");
     await buttonByText(wrapper, "Еженедельно").trigger("click");
@@ -84,7 +84,7 @@ describe("TaskEditorModal", () => {
 
     const input = wrapper.emitted("save")?.[0][0] as TaskInput | undefined;
     expect(input).toBeDefined();
-    expect(input!.start_date).toBe("2026-12-13");
+    expect(input!.start_date).toBe("2026-12-18");
     expect(input!.recurrence.type).toBe("weekly");
     if (input!.recurrence.type === "weekly") {
       expect(input!.recurrence.weekdays).toContain(5);

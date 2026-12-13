@@ -168,7 +168,7 @@ function select(cell: CalendarCell): void {
           :view="item"
           :busy="busy"
           :tag="tagFor(item.task.tag_id)"
-          :toggleable="item.task.recurrence.type !== 'once' || selected === today"
+          :toggleable="(item.task.recurrence.type !== 'once' || selected === today) && selected <= today"
           @toggle="emit('toggle', $event)"
           @edit="emit('edit', $event)"
           @delete="emit('delete', $event)"

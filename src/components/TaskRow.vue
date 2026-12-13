@@ -66,6 +66,7 @@ const checkboxLabel = computed(() =>
         <span
           v-if="important"
           class="priority-flag"
+          role="img"
           :title="t('task.important')"
           :aria-label="t('task.important')"
         >

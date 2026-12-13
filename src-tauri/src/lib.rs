@@ -33,6 +33,7 @@ pub struct AppState {
     pub(crate) warnings: Mutex<Vec<String>>,
     /// Set when data.json was written by a newer schema; all writes are disabled.
     pub(crate) read_only: AtomicBool,
+    pub(crate) read_only_reason: Mutex<String>,
 }
 
 impl AppState {
@@ -50,10 +51,12 @@ impl AppState {
         change: impl FnOnce(&mut AppData) -> Result<T, String>,
     ) -> Result<T, String> {
         if self.read_only.load(Ordering::SeqCst) {
-            return Err(
-                "data.json was written by a newer DayLedge version; changes are disabled"
-                    .to_string(),
-            );
+            let reason = self
+                .read_only_reason
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone();
+            return Err(format!("changes are disabled: {reason}"));
         }
         let _save_guard = self
             .save_lock
@@ -83,7 +86,9 @@ impl AppState {
     pub fn push_warning(&self, warning: String) {
         eprintln!("[dayledge] {warning}");
         if let Ok(mut warnings) = self.warnings.lock() {
-            warnings.push(warning);
+            if !warnings.contains(&warning) {
+                warnings.push(warning);
+            }
         }
     }
 }
@@ -188,6 +193,13 @@ fn run_setup(app: &tauri::AppHandle) -> Result<(), String> {
     let data = loaded.data;
     let settings = data.settings.clone();
     let today = logical_date(Local::now(), settings.day_start_hour);
+    let read_only_reason = match loaded.source {
+        LoadSource::Unsupported => "data.json was written by a newer DayLedge version".to_string(),
+        LoadSource::ReadError => {
+            "data.json could not be read; running from a backup or defaults".to_string()
+        }
+        _ => String::new(),
+    };
     app.manage(AppState {
         data: Mutex::new(data),
         paths,
@@ -196,6 +208,7 @@ fn run_setup(app: &tauri::AppHandle) -> Result<(), String> {
         mica_active: AtomicBool::new(false),
         warnings: Mutex::new(startup_warnings),
         read_only: AtomicBool::new(read_only),
+        read_only_reason: Mutex::new(read_only_reason),
     });
 
     let window = app
@@ -215,15 +228,17 @@ fn run_setup(app: &tauri::AppHandle) -> Result<(), String> {
         .show()
         .map_err(|error| format!("could not show window: {error}"))?;
     let _ = window.set_focus();
-    if let Err(error) = commands::persist_bounds(app) {
-        app.state::<AppState>().push_warning(error);
-    }
+    if !read_only {
+        if let Err(error) = commands::persist_bounds(app) {
+            app.state::<AppState>().push_warning(error);
+        }
 
-    if let Err(error) = commands::sync_autostart(app, settings.autostart) {
-        app.state::<AppState>().push_warning(error);
-    }
-    if let Err(error) = commands::register_shortcut(app, &settings.global_shortcut, None) {
-        app.state::<AppState>().push_warning(error);
+        if let Err(error) = commands::sync_autostart(app, settings.autostart) {
+            app.state::<AppState>().push_warning(error);
+        }
+        if let Err(error) = commands::register_shortcut(app, &settings.global_shortcut, None) {
+            app.state::<AppState>().push_warning(error);
+        }
     }
     if let Err(error) = tray::setup(app, &settings) {
         app.state::<AppState>().push_warning(error);
@@ -253,6 +268,7 @@ mod tests {
             mica_active: AtomicBool::new(false),
             warnings: Mutex::new(Vec::new()),
             read_only: AtomicBool::new(false),
+            read_only_reason: Mutex::new(String::new()),
         };
         (dir, state)
     }
@@ -299,6 +315,9 @@ mod read_only_tests {
             mica_active: AtomicBool::new(false),
             warnings: Mutex::new(Vec::new()),
             read_only: AtomicBool::new(true),
+            read_only_reason: Mutex::new(
+                "data.json was written by a newer DayLedge version".to_string(),
+            ),
         };
         let result = state.mutate(|data| {
             data.settings.language = Language::Ru;

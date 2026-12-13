@@ -1,5 +1,14 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, toRaw, watch, watchEffect } from "vue";
+import {
+  computed,
+  nextTick,
+  onBeforeUnmount,
+  onMounted,
+  ref,
+  toRaw,
+  watch,
+  watchEffect,
+} from "vue";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
@@ -107,6 +116,8 @@ const tomorrowDate = computed(() =>
 
 type ContextMenuState = { task: Task; x: number; y: number };
 const contextMenu = ref<ContextMenuState | null>(null);
+const contextMenuEl = ref<HTMLElement | null>(null);
+let contextMenuTrigger: HTMLElement | null = null;
 const contextTask = computed(() => contextMenu.value?.task ?? null);
 const contextCanMoveToTomorrow = computed(() => {
   const task = contextTask.value;
@@ -240,6 +251,7 @@ watch(compact, (isCompact) => {
     editorOpen.value = false;
     settingsOpen.value = false;
     contextMenu.value = null;
+    contextMenuTrigger = null;
     error.value = null;
     refreshError.value = null;
   }
@@ -247,6 +259,7 @@ watch(compact, (isCompact) => {
 
 watch(view, (next) => {
   contextMenu.value = null;
+  contextMenuTrigger = null;
   if (loading.value || !today.value) return;
   if (next === "calendar") {
     void ensureCalendar();
@@ -475,6 +488,7 @@ async function toggleTask(item: TaskView): Promise<void> {
   const date =
     view.value === "calendar" ? selectedDate.value || today.value : today.value;
   if (!date) return;
+  if (date > today.value) return;
   if (item.task.recurrence.type === "once" && date !== today.value) {
     return;
   }
@@ -545,6 +559,9 @@ function removeTask(task: Task): void {
   editorOpen.value = false;
   error.value = null;
   dataEpoch += 1;
+  skipToasts.value = skipToasts.value.filter(
+    (item) => item.task.id !== task.id,
+  );
   hiddenTaskIds.add(task.id);
   const timer = window.setTimeout(() => {
     void commitPendingDelete(task.id);
@@ -583,25 +600,69 @@ function findTaskById(id: string): Task | null {
   return fromDay ?? allTasks.value.find((task) => task.id === id) ?? null;
 }
 
+function openContextMenuForTask(
+  taskId: string,
+  x: number,
+  y: number,
+  trigger?: HTMLElement | null,
+): void {
+  const task = findTaskById(taskId);
+  if (!task) return;
+  contextMenuTrigger = trigger ?? null;
+  const width = 196;
+  const height = 200;
+  contextMenu.value = {
+    task,
+    x: Math.max(8, Math.min(x, window.innerWidth - width)),
+    y: Math.max(8, Math.min(y, window.innerHeight - height)),
+  };
+  void nextTick(() => {
+    contextMenuEl.value
+      ?.querySelector<HTMLButtonElement>(".context-item:not(:disabled)")
+      ?.focus();
+  });
+}
+
 function onContextMenu(event: MouseEvent): void {
   const target = event.target as HTMLElement | null;
   if (target?.closest("input, textarea, [contenteditable='true']")) return;
   event.preventDefault();
   contextMenu.value = null;
   const row = target?.closest<HTMLElement>("[data-task-id]");
-  const task = row?.dataset.taskId ? findTaskById(row.dataset.taskId) : null;
-  if (!task) return;
-  const width = 196;
-  const height = 150;
-  contextMenu.value = {
-    task,
-    x: Math.max(8, Math.min(event.clientX, window.innerWidth - width)),
-    y: Math.max(8, Math.min(event.clientY, window.innerHeight - height)),
-  };
+  if (row?.dataset.taskId) {
+    openContextMenuForTask(row.dataset.taskId, event.clientX, event.clientY, row);
+  }
 }
 
 function closeContextMenu(): void {
   contextMenu.value = null;
+  if (contextMenuTrigger?.isConnected) contextMenuTrigger.focus();
+  contextMenuTrigger = null;
+}
+
+function onContextMenuKeydown(event: KeyboardEvent): void {
+  const items = Array.from(
+    contextMenuEl.value?.querySelectorAll<HTMLButtonElement>(
+      ".context-item:not(:disabled)",
+    ) ?? [],
+  );
+  if (items.length === 0) return;
+  const current = items.indexOf(document.activeElement as HTMLButtonElement);
+  if (event.key === "ArrowDown") {
+    event.preventDefault();
+    items[(current + 1) % items.length].focus();
+  } else if (event.key === "ArrowUp") {
+    event.preventDefault();
+    const next =
+      current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+    items[next].focus();
+  } else if (event.key === "Home") {
+    event.preventDefault();
+    items[0].focus();
+  } else if (event.key === "End") {
+    event.preventDefault();
+    items[items.length - 1].focus();
+  }
 }
 
 function editContextTask(): void {
@@ -716,8 +777,7 @@ function skipContextTask(): void {
 
 async function undoSkip(id: string): Promise<void> {
   const toast = skipToasts.value.find((item) => item.task.id === id);
-  if (!toast || busy.value) return;
-  busy.value = true;
+  if (!toast) return;
   dataEpoch += 1;
   clearTimeout(toast.timer);
   skipToasts.value = skipToasts.value.filter(
@@ -732,8 +792,6 @@ async function undoSkip(id: string): Promise<void> {
     }
   } catch (value) {
     error.value = errorMessage(value, t("error.save"));
-  } finally {
-    busy.value = false;
   }
 }
 
@@ -846,8 +904,10 @@ async function reloadAfterFailedSettingsPatch(): Promise<void> {
     const snap = await getSnapshot();
     applySnapshot(snap, { forceSettings: true });
     refreshOptimisticSettings();
-    todayView.value = await getDay(snap.today);
+    todayView.value = filterHiddenDay(await getDay(snap.today));
+    tomorrowView.value = filterHiddenDay(await getDay(addDaysIso(snap.today, 1)));
     if (view.value === "calendar") await loadCalendar();
+    else if (view.value === "all") await loadAllTasks(false);
   } catch (value) {
     refreshError.value = errorMessage(value, t("error.load"));
     if (confirmedSettings.value && snapshot.value) {
@@ -891,7 +951,9 @@ function queueSettingsPatch(patch: SettingsPatch): void {
               calendarMonth.value = date.getMonth() + 1;
             }
             todayView.value = filterHiddenDay(await getDay(snap.today));
+            tomorrowView.value = filterHiddenDay(await getDay(addDaysIso(snap.today, 1)));
             if (view.value === "calendar") await loadCalendar();
+            else if (view.value === "all") await loadAllTasks(false);
           } catch (value) {
             refreshError.value = errorMessage(value, t("error.load"));
           }
@@ -911,6 +973,7 @@ function queueSettingsPatch(patch: SettingsPatch): void {
 }
 
 function retryActiveView(): void {
+  error.value = null;
   if (!snapshot.value) {
     void bootstrap();
     return;
@@ -928,6 +991,7 @@ function toggleSettings(): void {
   settingsOpen.value = !settingsOpen.value;
   editorOpen.value = false;
   contextMenu.value = null;
+  contextMenuTrigger = null;
   error.value = null;
 }
 
@@ -996,6 +1060,21 @@ async function openFolder(): Promise<void> {
 }
 
 function onKeydown(event: KeyboardEvent): void {
+  if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
+    const active = document.activeElement as HTMLElement | null;
+    const row = active?.closest<HTMLElement>("[data-task-id]");
+    if (row?.dataset.taskId) {
+      event.preventDefault();
+      const rect = row.getBoundingClientRect();
+      openContextMenuForTask(
+        row.dataset.taskId,
+        rect.left + 8,
+        rect.top + 8,
+        active ?? row,
+      );
+    }
+    return;
+  }
   if (event.key !== "Escape") return;
   if (contextMenu.value) {
     closeContextMenu();
@@ -1294,11 +1373,19 @@ onBeforeUnmount(() => {
     ></div>
     <div
       v-if="contextMenu"
+      ref="contextMenuEl"
       class="context-menu"
       role="menu"
       :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
+      @keydown="onContextMenuKeydown"
     >
-      <button type="button" role="menuitem" class="context-item" @click="editContextTask">
+      <button
+        type="button"
+        role="menuitem"
+        class="context-item"
+        :disabled="busy"
+        @click="editContextTask"
+      >
         <Icons name="edit" :size="13" />
         {{ t("task.edit") }}
       </button>
@@ -1307,6 +1394,7 @@ onBeforeUnmount(() => {
         type="button"
         role="menuitem"
         class="context-item"
+        :disabled="busy"
         @click="moveContextTask('tomorrow')"
       >
         <Icons name="chevronRight" :size="13" />
@@ -1317,6 +1405,7 @@ onBeforeUnmount(() => {
         type="button"
         role="menuitem"
         class="context-item"
+        :disabled="busy"
         @click="moveContextTask('today')"
       >
         <Icons name="arrowLeft" :size="13" />
@@ -1327,6 +1416,7 @@ onBeforeUnmount(() => {
         type="button"
         role="menuitem"
         class="context-item"
+        :disabled="busy"
         @click="skipContextTask"
       >
         <Icons name="skip" :size="13" />
@@ -1337,6 +1427,7 @@ onBeforeUnmount(() => {
         type="button"
         role="menuitem"
         class="context-item"
+        :disabled="busy"
         @click="toggleContextPriority"
       >
         <Icons name="flag" :size="13" />
@@ -1351,6 +1442,7 @@ onBeforeUnmount(() => {
         type="button"
         role="menuitem"
         class="context-item is-danger"
+        :disabled="busy"
         @click="deleteContextTask"
       >
         <Icons name="trash" :size="13" />
@@ -1416,7 +1508,7 @@ onBeforeUnmount(() => {
   position: fixed;
   left: 50%;
   bottom: 14px;
-  z-index: 80;
+  z-index: 30;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1496,6 +1588,21 @@ onBeforeUnmount(() => {
 
 .context-item:hover {
   background: var(--bg-card-hover);
+}
+
+.context-item:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+  background: var(--bg-card-hover);
+}
+
+.context-item:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.context-item:disabled:hover {
+  background: transparent;
 }
 
 .context-item.is-danger {

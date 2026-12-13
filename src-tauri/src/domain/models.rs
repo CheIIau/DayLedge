@@ -525,6 +525,11 @@ impl AppData {
         let mut warnings = Vec::new();
         self.settings.sanitize();
 
+        if self.schema_version < SCHEMA_VERSION {
+            self.tags = default_tags(self.settings.language);
+            self.schema_version = SCHEMA_VERSION;
+        }
+
         let mut tag_ids = std::collections::HashSet::new();
         let mut tag_names = std::collections::HashSet::new();
         let mut tags = std::mem::take(&mut self.tags);
@@ -587,11 +592,6 @@ impl AppData {
             fired.retain(|task_id| seen.contains(task_id));
             !fired.is_empty()
         });
-
-        if self.schema_version < SCHEMA_VERSION {
-            self.tags = default_tags(self.settings.language);
-            self.schema_version = SCHEMA_VERSION;
-        }
         warnings
     }
 }

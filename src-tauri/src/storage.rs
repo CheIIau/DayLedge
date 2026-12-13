@@ -117,15 +117,6 @@ fn load_inner(paths: &StoragePaths) -> Loaded {
             match parse_document(&text) {
                 Ok(mut data) => {
                     warnings.extend(data.sanitize_with_warnings());
-                    if data.schema_version <= SCHEMA_VERSION {
-                        if let Err(error) = backup_atomic(paths) {
-                            warnings.push(format!("could not refresh backup: {error}"));
-                        }
-                    } else {
-                        warnings.push(
-                            "newer data.json schema detected; backup was not rotated".to_string(),
-                        );
-                    }
                     Loaded {
                         data,
                         source: LoadSource::Primary,
@@ -137,11 +128,21 @@ fn load_inner(paths: &StoragePaths) -> Loaded {
                     // Keep the unreadable file for manual recovery before replacing it.
                     preserve_corrupt(paths, &mut warnings);
                     match restore_backup(paths) {
-                        Ok(data) => Loaded {
-                            data,
-                            source: LoadSource::Backup,
-                            warnings,
-                        },
+                        Ok((data, write_error)) => {
+                            let source = if write_error.is_some() {
+                                LoadSource::ReadError
+                            } else {
+                                LoadSource::Backup
+                            };
+                            if let Some(warning) = write_error {
+                                warnings.push(warning);
+                            }
+                            Loaded {
+                                data,
+                                source,
+                                warnings,
+                            }
+                        }
                         Err(backup_error) => {
                             warnings.push(backup_error);
                             preserve_corrupt(paths, &mut warnings);
@@ -158,11 +159,21 @@ fn load_inner(paths: &StoragePaths) -> Loaded {
         Err(error) if error.kind() == ErrorKind::NotFound => {
             if backup.exists() {
                 match restore_backup(paths) {
-                    Ok(data) => Loaded {
-                        data,
-                        source: LoadSource::Backup,
-                        warnings,
-                    },
+                    Ok((data, write_error)) => {
+                        let source = if write_error.is_some() {
+                            LoadSource::ReadError
+                        } else {
+                            LoadSource::Backup
+                        };
+                        if let Some(warning) = write_error {
+                            warnings.push(warning);
+                        }
+                        Loaded {
+                            data,
+                            source,
+                            warnings,
+                        }
+                    }
                     Err(backup_error) => {
                         warnings.push(backup_error);
                         Loaded {
@@ -230,11 +241,16 @@ fn read_backup_data(paths: &StoragePaths) -> Result<AppData, String> {
     Ok(data)
 }
 
-fn restore_backup(paths: &StoragePaths) -> Result<AppData, String> {
+fn restore_backup(paths: &StoragePaths) -> Result<(AppData, Option<String>), String> {
     let data = read_backup_data(paths)?;
     let bytes = serialize(&data)?;
-    write_atomic(paths, &bytes, false)?;
-    Ok(data)
+    match write_atomic(paths, &bytes, false) {
+        Ok(()) => Ok((data, None)),
+        Err(error) => Ok((
+            data,
+            Some(format!("could not restore data.json from backup: {error}")),
+        )),
+    }
 }
 
 fn preserve_corrupt(paths: &StoragePaths, warnings: &mut Vec<String>) {

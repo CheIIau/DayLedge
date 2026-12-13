@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import type {
   Backdrop,
   Language,
@@ -63,18 +63,53 @@ const TAG_COLOR_OPTIONS = [
 const newTagName = ref("");
 const newTagIcon = ref("tag");
 const newTagColor = ref("gray");
+const pendingTagDelete = ref<string | null>(null);
+const nameDrafts = ref<Record<string, string>>({});
 const tagList = computed(() => props.tags ?? []);
+
+watch(
+  () => props.tags,
+  () => {
+    nameDrafts.value = {};
+  },
+  { deep: true },
+);
 
 function addTag(): void {
   const name = newTagName.value.trim();
-  if (!name) return;
+  if (!name || tagList.value.length >= 24) return;
   emit("createTag", name, newTagIcon.value, newTagColor.value);
-  newTagName.value = "";
+}
+
+watch(
+  tagList,
+  (tags) => {
+    const name = newTagName.value.trim().toLowerCase();
+    if (name && tags.some((tag) => tag.name.toLowerCase() === name)) {
+      newTagName.value = "";
+    }
+  },
+  { deep: true },
+);
+
+function confirmDeleteTag(id: string): void {
+  pendingTagDelete.value = null;
+  emit("deleteTag", id);
 }
 
 function renameTag(tag: Tag, event: Event): void {
-  const name = (event.target as HTMLInputElement).value.trim();
-  if (!name || name === tag.name) return;
+  const input = event.target as HTMLInputElement;
+  const name = input.value.trim();
+  if (!name) {
+    delete nameDrafts.value[tag.id];
+    input.value = tag.name;
+    return;
+  }
+  if (name === tag.name) {
+    delete nameDrafts.value[tag.id];
+    input.value = tag.name;
+    return;
+  }
   emit("updateTag", { id: tag.id, name });
 }
 
@@ -315,17 +350,39 @@ function hourLabel(hour: number): string {
               </span>
               <input
                 class="text-input tag-name"
-                :value="tag.name"
+                :value="nameDrafts[tag.id] ?? tag.name"
                 maxlength="32"
                 :aria-label="t('settings.tagName')"
+                @input="nameDrafts[tag.id] = ($event.target as HTMLInputElement).value"
                 @change="renameTag(tag, $event)"
               />
+              <template v-if="pendingTagDelete === tag.id">
+                <button
+                  type="button"
+                  class="icon-btn small is-danger"
+                  :aria-label="t('settings.confirmDeleteTag')"
+                  :title="t('settings.confirmDeleteTag')"
+                  @click="confirmDeleteTag(tag.id)"
+                >
+                  <Icons name="check" :size="12" />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn small"
+                  :aria-label="t('common.cancel')"
+                  :title="t('common.cancel')"
+                  @click="pendingTagDelete = null"
+                >
+                  <Icons name="close" :size="12" />
+                </button>
+              </template>
               <button
+                v-else
                 type="button"
                 class="icon-btn small is-danger"
                 :aria-label="t('settings.deleteTag')"
                 :title="t('settings.deleteTag')"
-                @click="emit('deleteTag', tag.id)"
+                @click="pendingTagDelete = tag.id"
               >
                 <Icons name="trash" :size="12" />
               </button>

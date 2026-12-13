@@ -20,14 +20,13 @@ const emit = defineEmits<{
 
 const { t } = useI18n();
 
-type Filter = "all" | "active" | "archived";
+type Filter = "all" | "active";
 const search = ref("");
 const filter = ref<Filter>("all");
 const tagFilter = ref("all");
-const filterOptions: Array<{ value: Filter; label: "all.filterAll" | "all.filterActive" | "all.filterArchived" }> = [
+const filterOptions: Array<{ value: Filter; label: "all.filterAll" | "all.filterActive" }> = [
   { value: "all", label: "all.filterAll" },
   { value: "active", label: "all.filterActive" },
-  { value: "archived", label: "all.filterArchived" },
 ];
 const tagsById = computed(
   () => new Map((props.tags ?? []).map((tag) => [tag.id, tag])),
@@ -46,7 +45,6 @@ const filteredTasks = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
   return props.tasks.filter((task) => {
     if (filter.value === "active" && task.archived) return false;
-    if (filter.value === "archived" && !task.archived) return false;
     if (tagFilter.value === "none" && task.tag_id) return false;
     if (
       tagFilter.value !== "all" &&
@@ -157,6 +155,7 @@ function clearFilters(): void {
               <span
                 v-if="task.priority === 'important'"
                 class="priority-flag"
+                role="img"
                 :title="t('task.important')"
                 :aria-label="t('task.important')"
               >

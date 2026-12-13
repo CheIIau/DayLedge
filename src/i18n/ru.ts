@@ -147,6 +147,7 @@ export const ru: Record<MessageKey, string> = {
   "settings.newTagPlaceholder": "Новый тег",
   "settings.addTag": "Добавить",
   "settings.deleteTag": "Удалить тег",
+  "settings.confirmDeleteTag": "Подтвердить удаление тега",
 
   "weekday.mon": "Пн",
   "weekday.tue": "Вт",

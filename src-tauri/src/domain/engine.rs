@@ -261,6 +261,16 @@ pub struct DueReminder {
 /// Also checks the previous logical day so a reminder just before the rollover is not
 /// lost when the machine wakes up a few minutes after midnight.
 pub fn due_reminders(data: &AppData, now: DateTime<Local>, day_start_hour: u8) -> Vec<DueReminder> {
+    due_reminders_with_lookback(data, now, day_start_hour, Duration::minutes(15))
+}
+
+/// Like [`due_reminders`], but allows a wider catch-up window after sleep/hibernate.
+pub fn due_reminders_with_lookback(
+    data: &AppData,
+    now: DateTime<Local>,
+    day_start_hour: u8,
+    lookback: Duration,
+) -> Vec<DueReminder> {
     let today = logical_date(now, day_start_hour);
     let now_local = now.naive_local();
     let mut dates = vec![today];
@@ -282,7 +292,7 @@ pub fn due_reminders(data: &AppData, now: DateTime<Local>, day_start_hour: u8) -
                 continue;
             }
             let due_at = reminder_wall_clock(date, reminder, day_start_hour);
-            if now_local < due_at || now_local - due_at > Duration::minutes(15) {
+            if now_local < due_at || now_local - due_at > lookback {
                 continue;
             }
             if fired.is_some_and(|ids| ids.contains(&task.id)) {
@@ -786,6 +796,17 @@ mod tests {
         assert!(due_reminders(&data, local_at(2026, 12, 12, 8, 59), 0).is_empty());
         assert!(due_reminders(&data, local_at(2026, 12, 12, 9, 15), 0).len() == 1);
         assert!(due_reminders(&data, local_at(2026, 12, 12, 9, 16), 0).is_empty());
+    }
+
+    #[test]
+    fn reminder_catches_up_after_sleep_with_a_wider_window() {
+        let now = local_at(2026, 12, 12, 9, 20);
+        let data = reminder_data(time(9, 0), 0, now);
+        assert!(due_reminders(&data, now, 0).is_empty());
+        assert_eq!(
+            due_reminders_with_lookback(&data, now, 0, Duration::minutes(30)).len(),
+            1
+        );
     }
 
     #[test]

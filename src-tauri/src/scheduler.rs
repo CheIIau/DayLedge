@@ -4,7 +4,7 @@
 
 use crate::domain::engine::{self, DueReminder};
 use crate::{notifications, AppState};
-use chrono::{Local, NaiveDate, NaiveTime};
+use chrono::{DateTime, Local, NaiveDate, NaiveTime};
 use std::collections::HashSet;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager};
@@ -23,18 +23,25 @@ pub fn start(app: AppHandle) {
         // Session-local dedup: if persisting fired_reminders fails, we still must not
         // re-toast the same reminder every 20 seconds.
         let mut delivered_memory: HashSet<DeliveryKey> = HashSet::new();
+        let mut last_tick = Local::now();
         loop {
             ticker.tick().await;
-            if let Err(error) = tick(&app, &mut delivered_memory) {
+            if let Err(error) = tick(&app, &mut delivered_memory, &mut last_tick) {
                 eprintln!("[scheduler] {error}");
             }
         }
     });
 }
 
-fn tick(app: &AppHandle, delivered_memory: &mut HashSet<DeliveryKey>) -> Result<(), String> {
+fn tick(
+    app: &AppHandle,
+    delivered_memory: &mut HashSet<DeliveryKey>,
+    last_tick: &mut DateTime<Local>,
+) -> Result<(), String> {
     let state = app.state::<AppState>();
     let now = Local::now();
+    let elapsed = (now - *last_tick).num_seconds().max(0) as u64;
+    let lookback = chrono::Duration::seconds(elapsed.max(15 * 60).min(12 * 60 * 60) as i64);
 
     let (day_changed, today, due, language) = {
         let data = state.lock_data();
@@ -47,7 +54,7 @@ fn tick(app: &AppHandle, delivered_memory: &mut HashSet<DeliveryKey>) -> Result<
             *last != today
         };
         let due: Vec<DueReminder> = if data.settings.notifications_enabled {
-            engine::due_reminders(&data, now, data.settings.day_start_hour)
+            engine::due_reminders_with_lookback(&data, now, data.settings.day_start_hour, lookback)
                 .into_iter()
                 .filter(|reminder| {
                     !delivered_memory.contains(&(
@@ -121,5 +128,6 @@ fn tick(app: &AppHandle, delivered_memory: &mut HashSet<DeliveryKey>) -> Result<
         let _ = app.emit("state-updated", ());
     }
 
+    *last_tick = now;
     Ok(())
 }

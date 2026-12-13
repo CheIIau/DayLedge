@@ -148,6 +148,7 @@ export const en = {
   "settings.newTagPlaceholder": "New tag",
   "settings.addTag": "Add",
   "settings.deleteTag": "Delete tag",
+  "settings.confirmDeleteTag": "Confirm tag deletion",
 
   "weekday.mon": "Mon",
   "weekday.tue": "Tue",

@@ -145,6 +145,8 @@ pub fn update_task(app: AppHandle, state: State<'_, AppState>, task: Task) -> Re
         updated.title = updated.title.trim().to_string();
         updated.notes = updated.notes.trim().to_string();
         updated.recurrence = updated.recurrence.normalized();
+        updated.order = existing.order;
+        updated.archived = existing.archived;
         updated.validate()?;
         if let Some(tag_id) = updated.tag_id {
             if data.tag(tag_id).is_none() {
@@ -218,30 +220,19 @@ fn apply_task_order(data: &mut AppData, ids: &[Uuid]) -> Result<(), String> {
         ordered.push(*id);
     }
 
-    // Keep unsubmitted tasks strictly after the manually ordered subset, preserving
-    // their previous relative order. This avoids duplicate/gapped `order` values.
-    let mut rest: Vec<(i32, chrono::DateTime<chrono::Utc>, Uuid)> = data
-        .tasks
+    // Keep the same set of order slots, but assign them in the requested sequence.
+    // Unsubmitted tasks keep their exact order values, so a single-day reorder cannot
+    // move unrelated tasks in other views.
+    let mut slots: Vec<i32> = ordered
         .iter()
-        .filter(|task| !seen.contains(&task.id))
-        .map(|task| (task.order, task.created_at, task.id))
+        .filter_map(|id| data.task(*id).map(|task| task.order))
         .collect();
-    rest.sort_by_key(|(order, created_at, id)| (*order, *created_at, *id));
+    slots.sort_unstable();
 
     for (index, id) in ordered.iter().enumerate() {
-        let order = i32::try_from(index).map_err(|_| "task order overflow".to_string())?;
         data.task_mut(*id)
             .ok_or_else(|| "task not found".to_string())?
-            .order = order;
-    }
-    let base = i32::try_from(ordered.len()).map_err(|_| "task order overflow".to_string())?;
-    for (offset, (_, _, id)) in rest.into_iter().enumerate() {
-        let order = base
-            .checked_add(i32::try_from(offset).map_err(|_| "task order overflow".to_string())?)
-            .ok_or_else(|| "task order overflow".to_string())?;
-        data.task_mut(id)
-            .ok_or_else(|| "task not found".to_string())?
-            .order = order;
+            .order = slots[index];
     }
     Ok(())
 }
@@ -264,6 +255,9 @@ pub fn set_task_completed(
             .cloned()
             .ok_or_else(|| "task not found".to_string())?;
         let today = logical_date(Local::now(), data.settings.day_start_hour);
+        if date > today {
+            return Err("future occurrences cannot be completed".into());
+        }
 
         if engine::task_view_on_at(data, &task, date, today).is_none() {
             return Err("task is not scheduled on this date".into());
@@ -304,6 +298,12 @@ pub fn set_task_skipped(
             .ok_or_else(|| "task not found".to_string())?;
         if matches!(task.recurrence, RecurrenceRule::Once { .. }) {
             return Err("one-off tasks cannot be skipped".into());
+        }
+        if task.archived {
+            return Err("archived tasks cannot be skipped".into());
+        }
+        if skipped && data.is_completed_on(id, date) {
+            return Err("completed occurrences cannot be skipped".into());
         }
         if !engine::scheduled_on(&task.recurrence, task.start_date, date) {
             return Err("task is not scheduled on this date".into());
@@ -807,7 +807,7 @@ pub fn register_shortcut(
 }
 
 fn completion_records_invalidated(existing: &Task, updated: &Task) -> bool {
-    existing.recurrence != updated.recurrence || existing.start_date != updated.start_date
+    existing.recurrence != updated.recurrence
 }
 
 fn fired_records_invalidated(existing: &Task, updated: &Task) -> bool {
@@ -865,7 +865,7 @@ mod tests {
     fn reorder_sets_sequential_orders_and_rejects_duplicates() {
         let first = Task::new("First", RecurrenceRule::Daily, date(1), None, 0);
         let second = Task::new("Second", RecurrenceRule::Daily, date(1), None, 1);
-        let third = Task::new("Third", RecurrenceRule::Daily, date(1), None, 0);
+        let third = Task::new("Third", RecurrenceRule::Daily, date(1), None, 2);
         let mut data = AppData {
             tasks: vec![first.clone(), second.clone(), third.clone()],
             ..Default::default()
@@ -923,7 +923,7 @@ mod tests {
     }
 
     #[test]
-    fn completion_records_are_invalidated_by_recurrence_or_start_change() {
+    fn completion_records_are_invalidated_by_recurrence_but_not_start_date() {
         let base = base_task();
         let mut changed = base.clone();
         changed.recurrence = RecurrenceRule::Weekly { weekdays: vec![1] };
@@ -932,7 +932,7 @@ mod tests {
 
         let mut moved = base.clone();
         moved.start_date = date(2);
-        assert!(completion_records_invalidated(&base, &moved));
+        assert!(!completion_records_invalidated(&base, &moved));
         assert!(!fired_records_invalidated(&base, &moved));
     }
 

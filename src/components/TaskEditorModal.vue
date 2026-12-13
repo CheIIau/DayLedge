@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import type { Priority, RecurrenceRule, Tag, Task, TaskInput } from "../types/domain";
 import {
   WEEKDAY_KEYS,
@@ -78,6 +78,16 @@ const priorityOptions = computed<Array<{ value: Priority; label: string }>>(() =
 
 const availableTags = computed(() => props.tags ?? []);
 
+watch(
+  availableTags,
+  (tags) => {
+    if (tagId.value && !tags.some((tag) => tag.id === tagId.value)) {
+      tagId.value = null;
+    }
+  },
+  { deep: true },
+);
+
 const dayOptions = computed(() => Array.from({ length: 31 }, (_, index) => index + 1));
 const monthOptions = computed(() =>
   Array.from({ length: 12 }, (_, index) => ({
@@ -148,7 +158,9 @@ function submit(): void {
       startDate = props.task ? earlier(base, fallbackDate) : fallbackDate;
     }
   } else {
-    startDate = props.task ? props.task.start_date : fallbackDate;
+    startDate = props.task
+      ? props.task.start_date
+      : (props.initialDate ?? fallbackDate);
   }
 
   emit("save", {
