@@ -1,7 +1,9 @@
 [package]
 name = "dayledge"
 version = "0.1.0"
-description = "DayLedge — lightweight Windows 11 daily task widget"
+description = "DayLedge - lightweight Windows 11 daily task widget"
+license = "GPL-3.0-only"
+repository = "https://github.com/CheIIau/DayLedge"
 authors = ["DayLedge"]
 edition = "2021"
 rust-version = "1.77"
