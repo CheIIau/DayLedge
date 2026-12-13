@@ -111,8 +111,6 @@ export function useCalendarState(options: CalendarOptions) {
   }
 
   return {
-    calendarYear,
-    calendarMonth,
     monthView,
     monthLoading,
     calendarError,
@@ -122,6 +120,5 @@ export function useCalendarState(options: CalendarOptions) {
     jumpToToday,
     selectDate,
     syncDate,
-    clearCalendarSelection,
   };
 }

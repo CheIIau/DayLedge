@@ -43,6 +43,7 @@ const checkboxLabel = computed(() =>
   <div
     class="task-row"
     :data-task-id="view.task.id"
+    tabindex="-1"
     :class="{ 'is-done': view.completed, 'has-tag': Boolean(tag), 'is-selected': selected }"
     :style="tagStyle"
   >

@@ -127,7 +127,6 @@ export function useContextMenu(options: ContextMenuOptions) {
 
   return {
     contextMenu,
-    contextTask,
     contextCanMoveToTomorrow,
     contextCanMoveToToday,
     contextCanSkipToday,

@@ -1248,6 +1248,7 @@ onBeforeUnmount(() => {
     />
 
     <UndoToastStack
+      v-if="!compact"
       :skip-toasts="skipToasts"
       :pending-deletes="pendingDeletes"
       :raised="selectedCount > 0"

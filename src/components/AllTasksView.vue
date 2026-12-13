@@ -155,6 +155,7 @@ function onRowClick(event: MouseEvent, id: string): void {
           :key="task.id"
           class="template-row"
           :data-task-id="task.id"
+          tabindex="-1"
           :class="{ 'is-archived': task.archived, 'has-tag': Boolean(tagFor(task.tag_id)), 'is-selected': isSelected(task.id) }"
           :style="tagStyle(task.tag_id)"
           @click="onRowClick($event, task.id)"

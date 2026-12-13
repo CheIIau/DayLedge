@@ -101,7 +101,6 @@ export function useTaskEditor(options: EditorOptions) {
     editorTask,
     editorDate,
     editorInitialTitle,
-    editorQuickSource,
     editorError,
     openNewTask,
     openEditTask,

@@ -14,7 +14,7 @@ import type {
 } from "../types/domain";
 import { useI18n } from "../i18n";
 import type { MessageKey } from "../i18n/en";
-import { ACCENT_PRESETS, defaultAccent } from "../utils/accent";
+import { ACCENT_PRESETS, accentForeground, defaultAccent } from "../utils/accent";
 import Icons from "./Icons.vue";
 import ToggleSwitch from "./ToggleSwitch.vue";
 
@@ -323,7 +323,10 @@ function hourLabel(hour: number): string {
                 type="button"
                 class="accent-swatch"
                 :class="{ 'is-active': accentColor === preset.value }"
-                :style="{ '--swatch-color': preset.value }"
+                :style="{
+                  '--swatch-color': preset.value,
+                  '--swatch-text': accentForeground(preset.value),
+                }"
                 :aria-pressed="accentColor === preset.value"
                 :aria-label="t('settings.accentPreset', { color: t(preset.label) })"
                 :title="t(preset.label)"
@@ -739,7 +742,7 @@ function hourLabel(hour: number): string {
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-control);
   background: var(--swatch-color, var(--bg-card));
-  color: var(--accent-text);
+  color: var(--swatch-text, var(--accent-text));
   transition: transform 120ms var(--ease-fluent), box-shadow 120ms var(--ease-fluent);
 }
 

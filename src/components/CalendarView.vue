@@ -48,6 +48,14 @@ function isSelected(id: string): boolean {
   return props.selectedIds?.includes(id) ?? false;
 }
 
+function toggleLabel(item: TaskView): string | undefined {
+  if (props.selected > props.today) return t("task.futureOnly");
+  if (item.task.recurrence.type === "once" && props.selected !== props.today) {
+    return t("task.onlyToday");
+  }
+  return undefined;
+}
+
 function onRowClick(event: MouseEvent, id: string): void {
   const target = event.target as HTMLElement | null;
   if (target?.closest("button, input, textarea, select, a")) return;
@@ -182,6 +190,7 @@ function select(cell: CalendarCell): void {
           :tag="tagFor(item.task.tag_id)"
           :selected="isSelected(item.task.id)"
           :toggleable="(item.task.recurrence.type !== 'once' || selected === today) && selected <= today"
+          :toggle-label="toggleLabel(item)"
           @click="onRowClick($event, item.task.id)"
           @toggle="emit('toggle', $event)"
           @edit="emit('edit', $event)"
