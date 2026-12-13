@@ -1,0 +1,118 @@
+/* Fluent Design tokens — values mirror UI_DESIGN.md §3 exactly. */
+
+:root {
+  --font-family: "Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI",
+    system-ui, sans-serif;
+  --titlebar-height: 34px;
+  --nav-height: 38px;
+  --radius-card: 6px;
+  --radius-control: 4px;
+  --radius-pill: 999px;
+  --ease-fluent: cubic-bezier(0.1, 0.9, 0.2, 1);
+  --duration-fast: 150ms;
+  --shadow-flyout: 0 12px 32px rgba(0, 0, 0, 0.38);
+  --window-border: rgba(255, 255, 255, 0.08);
+  color-scheme: dark;
+}
+
+/* ---- Fluent Dark ---------------------------------------------------------- */
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --accent: #60cdff;
+  --accent-hover: #74d4ff;
+  --accent-text: #000000;
+  --danger: #ff99a4;
+  --danger-bg: rgba(255, 153, 164, 0.14);
+  --tag-blue: #60cdff;
+  --tag-green: #6ccb5f;
+  --tag-amber: #f7d64a;
+  --tag-rose: #ff99a4;
+  --tag-violet: #b99cff;
+  --tag-teal: #4dd6c1;
+  --tag-orange: #ffb86b;
+  --tag-gray: #a0a0a0;
+  --window-border: rgba(255, 255, 255, 0.08);
+}
+
+:root[data-theme="dark"][data-backdrop="solid"] {
+  --bg-app: #202020;
+  --bg-card: #2b2b2b;
+  --bg-card-hover: #323232;
+  --bg-card-active: #272727;
+  --bg-elevated: #2c2c2c;
+  --bg-input: #2b2b2b;
+  --border-subtle: rgba(255, 255, 255, 0.075);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-primary: #ffffff;
+  --text-secondary: #cfcfcf;
+  --text-tertiary: #8a8a8a;
+  --scrollbar-thumb: rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme="dark"][data-backdrop="mica"] {
+  --bg-app: rgba(32, 32, 32, 0.72);
+  --bg-card: rgba(255, 255, 255, 0.051);
+  --bg-card-hover: rgba(255, 255, 255, 0.083);
+  --bg-card-active: rgba(255, 255, 255, 0.032);
+  --bg-elevated: #2c2c2c;
+  --bg-input: rgba(255, 255, 255, 0.051);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.76);
+  --text-tertiary: rgba(255, 255, 255, 0.45);
+  --scrollbar-thumb: rgba(255, 255, 255, 0.28);
+  --window-border: rgba(255, 255, 255, 0.1);
+}
+
+/* ---- Fluent Light --------------------------------------------------------- */
+
+:root[data-theme="light"] {
+  color-scheme: light;
+  --accent: #0067c0;
+  --accent-hover: #1975c5;
+  --accent-text: #ffffff;
+  --danger: #c42b1c;
+  --danger-bg: rgba(196, 43, 28, 0.1);
+  --tag-blue: #0067c0;
+  --tag-green: #107c10;
+  --tag-amber: #9d5d00;
+  --tag-rose: #c42b1c;
+  --tag-violet: #6b4eaa;
+  --tag-teal: #00786a;
+  --tag-orange: #c05600;
+  --tag-gray: #5c5c5c;
+  --window-border: rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme="light"][data-backdrop="solid"] {
+  --bg-app: #f3f3f3;
+  --bg-card: #fbfbfb;
+  --bg-card-hover: #f5f5f5;
+  --bg-card-active: #efefef;
+  --bg-elevated: #ffffff;
+  --bg-input: #fbfbfb;
+  --border-subtle: rgba(0, 0, 0, 0.06);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --text-primary: #1a1a1a;
+  --text-secondary: #5c5c5c;
+  --text-tertiary: #8f8f8f;
+  --scrollbar-thumb: rgba(0, 0, 0, 0.24);
+}
+
+:root[data-theme="light"][data-backdrop="mica"] {
+  --bg-app: rgba(243, 243, 243, 0.78);
+  --bg-card: rgba(255, 255, 255, 0.7);
+  --bg-card-hover: rgba(255, 255, 255, 0.9);
+  --bg-card-active: rgba(255, 255, 255, 0.5);
+  --bg-elevated: #ffffff;
+  --bg-input: rgba(255, 255, 255, 0.7);
+  --border-subtle: rgba(0, 0, 0, 0.07);
+  --border-strong: rgba(0, 0, 0, 0.15);
+  --text-primary: #1a1a1a;
+  --text-secondary: rgba(0, 0, 0, 0.62);
+  --text-tertiary: rgba(0, 0, 0, 0.4);
+  --scrollbar-thumb: rgba(0, 0, 0, 0.28);
+  --window-border: rgba(0, 0, 0, 0.1);
+}

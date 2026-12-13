@@ -1,0 +1,125 @@
+//! Background scheduler: one lightweight 20-second tick handles day rollover and reminders.
+//!
+//! No timers are ever created in the frontend; this is the only polling loop in the app.
+
+use crate::domain::engine::{self, DueReminder};
+use crate::{notifications, AppState};
+use chrono::{Local, NaiveDate, NaiveTime};
+use std::collections::HashSet;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, Manager};
+use tokio::time::MissedTickBehavior;
+use uuid::Uuid;
+
+const TICK: Duration = Duration::from_secs(20);
+
+type DeliveryKey = (NaiveDate, Uuid, NaiveTime);
+
+/// Spawns the single scheduler task.
+pub fn start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move {
+        let mut ticker = tokio::time::interval(TICK);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        // Session-local dedup: if persisting fired_reminders fails, we still must not
+        // re-toast the same reminder every 20 seconds.
+        let mut delivered_memory: HashSet<DeliveryKey> = HashSet::new();
+        loop {
+            ticker.tick().await;
+            if let Err(error) = tick(&app, &mut delivered_memory) {
+                eprintln!("[scheduler] {error}");
+            }
+        }
+    });
+}
+
+fn tick(app: &AppHandle, delivered_memory: &mut HashSet<DeliveryKey>) -> Result<(), String> {
+    let state = app.state::<AppState>();
+    let now = Local::now();
+
+    let (day_changed, today, due, language) = {
+        let data = state.lock_data();
+        let today = engine::logical_date(now, data.settings.day_start_hour);
+        let day_changed = {
+            let last = state
+                .last_logical_date
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            *last != today
+        };
+        let due: Vec<DueReminder> = if data.settings.notifications_enabled {
+            engine::due_reminders(&data, now, data.settings.day_start_hour)
+                .into_iter()
+                .filter(|reminder| {
+                    !delivered_memory.contains(&(
+                        reminder.logical_date,
+                        reminder.task_id,
+                        reminder.reminder_time,
+                    ))
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        (day_changed, today, due, data.settings.language)
+    };
+
+    // Deliver first; only successful deliveries are recorded as fired. If persistence
+    // fails, the in-memory set still prevents a 20-second retry storm this session.
+    let mut delivered: Vec<DueReminder> = Vec::new();
+    for reminder in &due {
+        match notifications::send_reminder(
+            app,
+            reminder.task_id,
+            &reminder.title,
+            reminder.reminder_time,
+            reminder.logical_date,
+            language,
+        ) {
+            Ok(()) => {
+                delivered.push(reminder.clone());
+                delivered_memory.insert((
+                    reminder.logical_date,
+                    reminder.task_id,
+                    reminder.reminder_time,
+                ));
+            }
+            Err(error) => eprintln!("[scheduler] {error}"),
+        }
+    }
+
+    let needs_write = day_changed || !delivered.is_empty();
+    if needs_write {
+        if let Err(error) = state.mutate(|data| {
+            if day_changed {
+                engine::prune_history(data, today);
+            }
+            for reminder in &delivered {
+                engine::mark_reminders_fired(data, reminder.logical_date, &[reminder.task_id]);
+            }
+            Ok(())
+        }) {
+            // Never swallow rollover/toast events because a transient write failed.
+            eprintln!("[scheduler] could not persist tick state: {error}");
+        }
+    }
+
+    if let Some(yesterday) = today.pred_opt() {
+        delivered_memory.retain(|(date, _, _)| *date >= yesterday);
+    }
+
+    if day_changed {
+        let mut last = state
+            .last_logical_date
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        *last = today;
+        drop(last);
+        let _ = app.emit("day-changed", today.to_string());
+    }
+
+    if day_changed || !delivered.is_empty() {
+        let _ = app.emit("state-updated", ());
+    }
+
+    Ok(())
+}
