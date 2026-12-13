@@ -348,7 +348,42 @@ describe("App", () => {
     expect(wrapper.find(".selection-bar").exists()).toBe(false);
   });
 
-  it("opens the task context menu and edits from it", async () => {    const wrapper = mount(App);
+  it("shift-deletes several tasks through the undo queue", async () => {
+    const first = makeTask({
+      id: "11111111-1111-4111-8111-111111111111",
+      title: "Первая",
+    });
+    const second = makeTask({
+      id: "22222222-2222-4222-8222-222222222222",
+      title: "Вторая",
+    });
+    apiMock.getDay.mockImplementation(async (date) =>
+      date === "2026-12-13"
+        ? {
+            ...day,
+            tasks: [makeTaskView({ task: first }), makeTaskView({ task: second })],
+            total_count: 2,
+          }
+        : { ...day, date, tasks: [] },
+    );
+
+    const wrapper = mount(App);
+    await flushPromises();
+    await flushPromises();
+
+    const rows = wrapper.findAll(".task-drag");
+    await rows[0].trigger("click", { shiftKey: true });
+    await rows[1].trigger("click", { shiftKey: true });
+    await wrapper.get(".selection-action.danger").trigger("click");
+
+    expect(wrapper.findAll(".undo-toast")).toHaveLength(2);
+    expect(wrapper.find(".selection-bar").exists()).toBe(false);
+    expect(wrapper.find(".task-row").exists()).toBe(false);
+    expect(apiMock.deleteTask).not.toHaveBeenCalled();
+  });
+
+  it("opens the task context menu and edits from it", async () => {
+    const wrapper = mount(App);
     await flushPromises();
     await flushPromises();
 
