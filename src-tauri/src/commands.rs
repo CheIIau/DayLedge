@@ -160,8 +160,7 @@ pub fn update_task(app: AppHandle, state: State<'_, AppState>, task: Task) -> Re
             .ok_or_else(|| "task disappeared".to_string())? = updated.clone();
 
         if completion_records_invalidated(&existing, &updated) {
-            clear_task_completion_records(data, updated.id);
-            clear_task_skipped(data, updated.id);
+            prune_task_history(data, &updated);
         }
         if reminder_changed {
             clear_task_fired(data, updated.id);
@@ -822,6 +821,30 @@ fn clear_task_completion_records(data: &mut crate::domain::models::AppData, id: 
     data.one_off_completions.remove(&id);
 }
 
+/// Drops only history entries whose date is no longer scheduled after a recurrence edit.
+fn prune_task_history(data: &mut crate::domain::models::AppData, task: &Task) {
+    data.completions.retain(|date, completions| {
+        completions.retain(|completion| {
+            completion.task_id != task.id
+                || engine::scheduled_on(&task.recurrence, task.start_date, *date)
+        });
+        !completions.is_empty()
+    });
+    data.skipped.retain(|date, ids| {
+        ids.retain(|id| {
+            *id != task.id || engine::scheduled_on(&task.recurrence, task.start_date, *date)
+        });
+        !ids.is_empty()
+    });
+    data.fired_reminders.retain(|date, ids| {
+        ids.retain(|id| {
+            *id != task.id || engine::scheduled_on(&task.recurrence, task.start_date, *date)
+        });
+        !ids.is_empty()
+    });
+    data.one_off_completions.remove(&task.id);
+}
+
 fn clear_task_fired(data: &mut crate::domain::models::AppData, id: Uuid) {
     data.fired_reminders.retain(|_, fired| {
         fired.retain(|fired_id| *fired_id != id);
@@ -844,7 +867,7 @@ fn clear_task_completions(data: &mut crate::domain::models::AppData, id: Uuid) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::models::Task;
+    use crate::domain::models::{Completion, Task};
     use chrono::{NaiveDate, NaiveTime};
 
     fn date(day: u32) -> NaiveDate {
@@ -903,6 +926,33 @@ mod tests {
             Some(tag.id)
         ));
         assert!(!tag_name_taken(std::slice::from_ref(&tag), "work", None));
+    }
+
+    #[test]
+    fn recurrence_edit_keeps_history_on_still_scheduled_dates() {
+        let existing = Task::new("Task", RecurrenceRule::Daily, date(1), None, 0);
+        let mut updated = existing.clone();
+        updated.recurrence = RecurrenceRule::Monthly { day: 1 };
+        let mut data = AppData {
+            tasks: vec![updated.clone()],
+            ..AppData::default()
+        };
+        for day in [1, 2] {
+            data.completions.insert(
+                date(day),
+                vec![Completion {
+                    task_id: existing.id,
+                    completed_at: chrono::Utc::now(),
+                }],
+            );
+            data.skipped.insert(date(day), vec![existing.id]);
+        }
+
+        prune_task_history(&mut data, &updated);
+        assert!(data.completions.contains_key(&date(1)));
+        assert!(!data.completions.contains_key(&date(2)));
+        assert!(data.skipped.contains_key(&date(1)));
+        assert!(!data.skipped.contains_key(&date(2)));
     }
 
     #[test]
