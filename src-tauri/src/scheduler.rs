@@ -41,7 +41,7 @@ fn tick(
     let state = app.state::<AppState>();
     let now = Local::now();
     let elapsed = (now - *last_tick).num_seconds().max(0) as u64;
-    let lookback = chrono::Duration::seconds(elapsed.max(15 * 60).min(12 * 60 * 60) as i64);
+    let lookback = chrono::Duration::seconds(elapsed.clamp(15 * 60, 12 * 60 * 60) as i64);
 
     let (day_changed, today, due, language) = {
         let data = state.lock_data();
