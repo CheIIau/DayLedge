@@ -24,7 +24,9 @@ const { t } = useI18n();
     role="toolbar"
     :aria-label="t('selection.count', { count })"
   >
-    <span class="selection-count">{{ t("selection.count", { count }) }}</span>
+    <span class="selection-count" aria-live="polite">{{
+      t("selection.count", { count })
+    }}</span>
     <button
       v-if="canComplete"
       type="button"

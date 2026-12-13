@@ -387,12 +387,28 @@ impl RecurrenceRule {
         Ok(())
     }
 
-    /// Sorts and deduplicates weekday lists so semantics and stories stay stable.
+    /// Sorts/deduplicates weekdays and clamps repairable rule fields.
     pub fn normalized(mut self) -> Self {
-        if let RecurrenceRule::Weekly { weekdays } = &mut self {
-            weekdays.retain(|d| (1..=7).contains(d));
-            weekdays.sort_unstable();
-            weekdays.dedup();
+        match &mut self {
+            RecurrenceRule::Weekly { weekdays } => {
+                weekdays.retain(|d| (1..=7).contains(d));
+                weekdays.sort_unstable();
+                weekdays.dedup();
+            }
+            RecurrenceRule::Monthly { day } => {
+                *day = (*day).clamp(1, 31);
+            }
+            RecurrenceRule::Yearly { month, day } => {
+                *month = (*month).clamp(1, 12);
+                *day = (*day).clamp(1, 31);
+            }
+            RecurrenceRule::EveryNDays { days } => {
+                *days = (*days).clamp(1, 3650);
+            }
+            RecurrenceRule::Once { .. } | RecurrenceRule::Daily => {}
+        }
+        if matches!(&self, RecurrenceRule::Weekly { weekdays } if weekdays.is_empty()) {
+            self = RecurrenceRule::Daily;
         }
         self
     }
@@ -603,6 +619,9 @@ impl AppData {
         let mut seen = std::collections::HashSet::new();
         let mut kept = Vec::with_capacity(self.tasks.len());
         for mut task in self.tasks.drain(..) {
+            // Repair repairable recurrence values before validation so a single
+            // out-of-range field cannot delete the whole task from the document.
+            task.recurrence = task.recurrence.normalized();
             if let Err(error) = task.validate() {
                 warnings.push(format!(
                     "dropped invalid task '{}': {error}",
@@ -614,7 +633,6 @@ impl AppData {
                 warnings.push(format!("dropped duplicate task id {}", task.id));
                 continue;
             }
-            task.recurrence = task.recurrence.normalized();
             if task.tag_id.is_some_and(|tag_id| !tag_ids.contains(&tag_id)) {
                 task.tag_id = None;
             }
@@ -853,12 +871,12 @@ mod tests {
         let valid = Task::new("Valid", RecurrenceRule::Daily, date(2026, 12, 1), None, 0);
         let mut invalid = Task::new(
             "Invalid",
-            RecurrenceRule::Weekly { weekdays: vec![] },
+            RecurrenceRule::Weekly { weekdays: vec![1] },
             date(2026, 12, 1),
             None,
             1,
         );
-        invalid.title = "Invalid".to_string();
+        invalid.title = "   ".to_string();
         let duplicate = Task {
             id: valid.id,
             title: "Duplicate".to_string(),
@@ -875,6 +893,35 @@ mod tests {
         assert_eq!(warnings.len(), 2);
         assert!(warnings.iter().any(|warning| warning.contains("duplicate")));
         assert!(warnings.iter().any(|warning| warning.contains("invalid")));
+    }
+
+    #[test]
+    fn sanitize_repairs_out_of_range_recurrence_instead_of_dropping_the_task() {
+        let mut task = Task::new(
+            "Repairable",
+            RecurrenceRule::Weekly {
+                weekdays: vec![1, 9, 2],
+            },
+            date(2026, 12, 1),
+            None,
+            0,
+        );
+        task.recurrence = RecurrenceRule::Weekly {
+            weekdays: vec![1, 9, 2],
+        };
+        let mut data = AppData {
+            tasks: vec![task.clone()],
+            ..AppData::default()
+        };
+        let warnings = data.sanitize_with_warnings();
+        assert!(warnings.is_empty());
+        assert_eq!(data.tasks.len(), 1);
+        assert_eq!(
+            data.tasks[0].recurrence,
+            RecurrenceRule::Weekly {
+                weekdays: vec![1, 2]
+            }
+        );
     }
 
     #[test]

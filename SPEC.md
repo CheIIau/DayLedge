@@ -63,8 +63,9 @@ Support two independent controls plus a quick preset switch in Settings and Tray
 
 ## 4. Domain Model & Data Schema
 
-Stored at `%APPDATA%\DayLedge\data.json`.
-All writes MUST be **atomic**: serialize to `data.json.tmp`, flush/sync, then atomically replace `data.json`. Keep a single rolling backup `data.json.bak` on valid loads/writes in case of corruption.
+- Stored at `%APPDATA%\DayLedge\data.json`.
+- All writes MUST be **atomic**: serialize to `data.json.tmp`, flush/sync, then atomically replace `data.json`. Keep a single rolling backup `data.json.bak` on valid loads/writes in case of corruption.
+- On startup and logical-day rollover, `fired_reminders` older than 7 days and `completions`/`skipped` entries older than 365 days are pruned. `one_off_completions` are retained because they hide completed one-off tasks.
 
 ```json
 {

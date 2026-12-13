@@ -288,7 +288,9 @@ pub fn anchor_position(
             area.top + area.height as i32 - height - margin
         }
     };
-    (x.max(area.left), y.max(area.top))
+    let max_x = (area.left + area.width as i32 - width).max(area.left);
+    let max_y = (area.top + area.height as i32 - height).max(area.top);
+    (x.clamp(area.left, max_x), y.clamp(area.top, max_y))
 }
 
 /// Resolves an anchored position against the primary monitor work area.

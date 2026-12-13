@@ -28,9 +28,10 @@ const menuEl = ref<HTMLElement | null>(null);
 
 function focusFirst(): void {
   void nextTick(() => {
-    menuEl.value
-      ?.querySelector<HTMLButtonElement>(".context-item:not(:disabled)")
-      ?.focus();
+    const first = menuEl.value?.querySelector<HTMLButtonElement>(
+      ".context-item:not(:disabled)",
+    );
+    (first ?? menuEl.value)?.focus();
   });
 }
 
@@ -40,7 +41,10 @@ function onKeydown(event: KeyboardEvent): void {
       ".context-item:not(:disabled)",
     ) ?? [],
   );
-  if (items.length === 0) return;
+  if (items.length === 0) {
+    if (event.key === "Tab") event.preventDefault();
+    return;
+  }
   const current = items.indexOf(document.activeElement as HTMLButtonElement);
   if (event.key === "ArrowDown") {
     event.preventDefault();
@@ -56,6 +60,13 @@ function onKeydown(event: KeyboardEvent): void {
   } else if (event.key === "End") {
     event.preventDefault();
     items[items.length - 1].focus();
+  } else if (event.key === "Tab") {
+    event.preventDefault();
+    if (event.shiftKey) {
+      items[(current - 1 + items.length) % items.length].focus();
+    } else {
+      items[(current + 1) % items.length].focus();
+    }
   }
 }
 
@@ -74,6 +85,7 @@ watch(() => props.menu, focusFirst, { flush: "post" });
       ref="menuEl"
       class="context-menu"
       role="menu"
+      tabindex="-1"
       :style="{ left: `${menu.x}px`, top: `${menu.y}px` }"
       @keydown="onKeydown"
     >

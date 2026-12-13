@@ -39,6 +39,11 @@ export function useSelection(options: SelectionOptions) {
   const selectionCanComplete = computed(
     () =>
       selectedViews.value.length > 0 &&
+      selectedViews.value.some(
+        (item) =>
+          options.view.value === "today" ||
+          item.task.recurrence.type !== "once",
+      ) &&
       (options.view.value === "today" ||
         (options.view.value === "calendar" &&
           options.selectedDate.value <= options.today.value)),
@@ -67,6 +72,13 @@ export function useSelection(options: SelectionOptions) {
     );
   }
 
+  function pruneToAvailable(available: Set<string>): void {
+    const next = selectedTaskIds.value.filter((id) => available.has(id));
+    if (next.length !== selectedTaskIds.value.length) {
+      selectedTaskIds.value = next;
+    }
+  }
+
   return {
     selectedTaskIds,
     selectedCount,
@@ -76,5 +88,6 @@ export function useSelection(options: SelectionOptions) {
     clearSelection,
     toggleTaskSelection,
     removeFromSelection,
+    pruneToAvailable,
   };
 }

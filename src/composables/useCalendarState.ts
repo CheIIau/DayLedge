@@ -99,6 +99,7 @@ export function useCalendarState(options: CalendarOptions) {
   }
 
   function syncDate(iso: string): void {
+    options.clearSelection();
     selectedDate.value = iso;
     const date = parseIso(iso);
     calendarYear.value = date.getFullYear();

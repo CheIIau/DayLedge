@@ -107,6 +107,7 @@ const tomorrowDate = computed(() =>
 );
 
 let unlisteners: UnlistenFn[] = [];
+let disposed = false;
 let refreshRunning = false;
 let refreshPending = false;
 let dataEpoch = 0;
@@ -124,6 +125,7 @@ const {
   clearSelection,
   toggleTaskSelection,
   removeFromSelection,
+  pruneToAvailable,
 } = useSelection({
   view,
   today,
@@ -261,9 +263,21 @@ function applySnapshot(
   const keepOptimistic =
     freshSettings && settingsBusy.value && !options.forceSettings && snapshot.value;
   if (!freshSettings && snapshot.value) {
-    snapshot.value = { ...snap, settings: snapshot.value.settings };
+    snapshot.value = {
+      ...snap,
+      settings: {
+        ...snapshot.value.settings,
+        window_bounds: snap.settings.window_bounds,
+      },
+    };
   } else if (keepOptimistic && snapshot.value) {
-    snapshot.value = { ...snap, settings: snapshot.value.settings };
+    snapshot.value = {
+      ...snap,
+      settings: {
+        ...snapshot.value.settings,
+        window_bounds: snap.settings.window_bounds,
+      },
+    };
   } else {
     snapshot.value = snap;
     confirmedSettings.value = snap.settings;
@@ -401,6 +415,10 @@ async function refreshVisible(): Promise<void> {
     } else if (view.value === "all") {
       await loadAllTasks(false);
     }
+    pruneSelectionForView();
+    if (contextMenu.value && !findTaskById(contextMenu.value.task.id)) {
+      dismissContextMenu();
+    }
     refreshError.value = null;
   } catch (value) {
     refreshError.value = errorMessage(value, t("error.load"));
@@ -411,6 +429,27 @@ async function refreshVisible(): Promise<void> {
       void refreshVisible();
     }
   }
+}
+
+/** Drops selected ids that no longer exist in the visible list. */
+function pruneSelectionForView(): void {
+  let available: Set<string> | null = null;
+  if (view.value === "today") {
+    available = new Set((todayView.value?.tasks ?? []).map((item) => item.task.id));
+  } else if (view.value === "tomorrow") {
+    available = new Set(
+      (tomorrowView.value?.tasks ?? []).map((item) => item.task.id),
+    );
+  } else if (view.value === "calendar") {
+    if (activeDay.value?.date === selectedDate.value) {
+      available = new Set(
+        (activeDay.value?.tasks ?? []).map((item) => item.task.id),
+      );
+    }
+  } else {
+    available = new Set(allTasks.value.map((task) => task.id));
+  }
+  if (available) pruneToAvailable(available);
 }
 
 type QuickDraftSource = "today" | "tomorrow";
@@ -537,6 +576,21 @@ function removeTaskLocally(id: string): void {
   tomorrowView.value = filterHiddenDay(tomorrowView.value);
   activeDay.value = filterHiddenDay(activeDay.value);
   allTasks.value = allTasks.value.filter((task) => task.id !== id);
+  if (contextMenu.value?.task.id === id) dismissContextMenu();
+  if (
+    view.value === "calendar" &&
+    activeDay.value &&
+    activeDay.value.tasks.length === 0 &&
+    monthView.value?.days_with_tasks.includes(activeDay.value.date)
+  ) {
+    const date = activeDay.value.date;
+    monthView.value = {
+      ...monthView.value,
+      days_with_tasks: monthView.value.days_with_tasks.filter(
+        (entry) => entry !== date,
+      ),
+    };
+  }
 }
 
 async function commitPendingDelete(id: string): Promise<void> {
@@ -598,14 +652,20 @@ function findTaskById(id: string): Task | null {
   return fromDay ?? allTasks.value.find((task) => task.id === id) ?? null;
 }
 
-function editContextTask(): void {
+function currentContextTask(): Task | null {
   const task = contextMenu.value?.task;
+  if (!task) return null;
+  return findTaskById(task.id);
+}
+
+function editContextTask(): void {
+  const task = currentContextTask();
   closeContextMenu();
   if (task) openEditTask(task);
 }
 
 function deleteContextTask(): void {
-  const task = contextMenu.value?.task;
+  const task = currentContextTask() ?? contextMenu.value?.task;
   closeContextMenu();
   if (task) removeTask(task);
 }
@@ -621,6 +681,7 @@ async function moveTaskToDate(task: Task, date: string): Promise<void> {
       recurrence: { type: "once", date },
       start_date: date,
     });
+    removeFromSelection(task.id);
     await refreshVisible();
   } catch (value) {
     error.value = errorMessage(value, t("error.save"));
@@ -630,7 +691,7 @@ async function moveTaskToDate(task: Task, date: string): Promise<void> {
 }
 
 function moveContextTask(target: "today" | "tomorrow"): void {
-  const task = contextMenu.value?.task;
+  const task = currentContextTask();
   closeContextMenu();
   if (!task) return;
   const date = target === "today" ? today.value : tomorrowDate.value;
@@ -668,7 +729,7 @@ async function setTaskPriority(task: Task, priority: Priority): Promise<void> {
 }
 
 function toggleContextPriority(): void {
-  const task = contextMenu.value?.task;
+  const task = currentContextTask();
   closeContextMenu();
   if (!task) return;
   void setTaskPriority(
@@ -690,6 +751,9 @@ async function skipTask(task: Task): Promise<void> {
       activeDay.value = filterHiddenDay(updated);
     }
     removeFromSelection(task.id);
+    for (const item of skipToasts.value) {
+      if (item.task.id === task.id) clearTimeout(item.timer);
+    }
     const timer = window.setTimeout(() => {
       skipToasts.value = skipToasts.value.filter(
         (item) => item.task.id !== task.id,
@@ -707,7 +771,7 @@ async function skipTask(task: Task): Promise<void> {
 }
 
 function skipContextTask(): void {
-  const task = contextMenu.value?.task;
+  const task = currentContextTask();
   closeContextMenu();
   if (task) void skipTask(task);
 }
@@ -735,6 +799,15 @@ async function undoSkip(id: string): Promise<void> {
     }
   } catch (value) {
     error.value = errorMessage(value, t("error.save"));
+    const timer = window.setTimeout(() => {
+      skipToasts.value = skipToasts.value.filter(
+        (item) => item.task.id !== id,
+      );
+    }, 5000);
+    skipToasts.value = [
+      ...skipToasts.value.filter((item) => item.task.id !== id),
+      { ...toast, timer },
+    ];
   }
 }
 
@@ -809,6 +882,16 @@ async function hideWindow(): Promise<void> {
   }
 }
 
+async function reconcileSettingsSnapshot(): Promise<void> {
+  try {
+    const snap = await getSnapshot();
+    applySnapshot(snap, { forceSettings: true });
+    refreshOptimisticSettings();
+  } catch (value) {
+    refreshError.value = errorMessage(value, t("error.load"));
+  }
+}
+
 async function togglePin(): Promise<void> {
   if (pinBusy.value) return;
   pinBusy.value = true;
@@ -825,6 +908,7 @@ async function togglePin(): Promise<void> {
     }
     if (snapshot.value) snapshot.value.settings.always_on_top = applied;
     refreshOptimisticSettings();
+    await reconcileSettingsSnapshot();
   } catch (value) {
     error.value = errorMessage(value, t("error.generic"));
   } finally {
@@ -852,6 +936,7 @@ async function toggleCollapsed(): Promise<void> {
       snapshot.value.settings.window_bounds.compact = compactNow;
     }
     refreshOptimisticSettings();
+    await reconcileSettingsSnapshot();
   } catch (value) {
     error.value = errorMessage(value, t("error.generic"));
   } finally {
@@ -909,6 +994,10 @@ async function subscribe(): Promise<void> {
       }),
     );
     unlisteners = cleanups;
+    if (disposed) {
+      for (const unlisten of unlisteners) unlisten();
+      unlisteners = [];
+    }
   } catch (value) {
     for (const unlisten of cleanups) unlisten();
     error.value = errorMessage(value, t("error.load"));
@@ -918,10 +1007,12 @@ async function subscribe(): Promise<void> {
 onMounted(async () => {
   window.addEventListener("keydown", onKeydown);
   await bootstrap();
+  if (disposed) return;
   await subscribe();
 });
 
 onBeforeUnmount(() => {
+  disposed = true;
   window.removeEventListener("keydown", onKeydown);
   for (const unlisten of unlisteners) unlisten();
   unlisteners = [];

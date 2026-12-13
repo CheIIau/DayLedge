@@ -190,6 +190,9 @@ pub fn set_recurring_completed(
     date: NaiveDate,
     completed: bool,
 ) {
+    if data.is_completed_on(task_id, date) == completed {
+        return;
+    }
     let list = data.completions.entry(date).or_default();
     list.retain(|completion| completion.task_id != task_id);
     if completed {
@@ -222,6 +225,9 @@ pub fn set_one_off_completed(
     logical_date: NaiveDate,
     completed: bool,
 ) {
+    if data.one_off_completions.contains_key(&task_id) == completed {
+        return;
+    }
     if completed {
         data.one_off_completions.insert(
             task_id,
@@ -326,13 +332,16 @@ pub fn mark_reminders_fired(data: &mut AppData, logical_date: NaiveDate, task_id
     }
 }
 
-/// Drops reminder history older than 7 days.
-///
-/// One-off completions are deliberately kept: they are the only record that hides a
-/// completed one-off, and pruning them would resurrect the task.
+/// Drops reminder history older than 7 days and completion/skip history older
+/// than one year. One-off completions are kept: they are the only record that
+/// hides a completed one-off.
 pub fn prune_history(data: &mut AppData, today: NaiveDate) {
-    let cutoff = today - Duration::days(7);
-    data.fired_reminders.retain(|date, _| *date >= cutoff);
+    let fired_cutoff = today - Duration::days(7);
+    data.fired_reminders.retain(|date, _| *date >= fired_cutoff);
+
+    let history_cutoff = today - Duration::days(365);
+    data.completions.retain(|date, _| *date >= history_cutoff);
+    data.skipped.retain(|date, _| *date >= history_cutoff);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -852,6 +861,22 @@ mod tests {
     }
 
     #[test]
+    fn recompleting_an_occurrence_keeps_the_original_timestamp() {
+        let mut data = AppData::default();
+        let id = Uuid::new_v4();
+        let day = date(2026, 12, 12);
+        set_recurring_completed(&mut data, id, day, true);
+        let first = data.completion_at(id, day).expect("completion");
+        set_recurring_completed(&mut data, id, day, true);
+        assert_eq!(data.completion_at(id, day), Some(first));
+        assert_eq!(data.completions.get(&day).map(Vec::len), Some(1));
+
+        set_recurring_completed(&mut data, id, day, false);
+        set_recurring_completed(&mut data, id, day, false);
+        assert!(data.completions.is_empty());
+    }
+
+    #[test]
     fn skipped_occurrence_never_fires_a_reminder() {
         let now = local_at(2026, 12, 12, 9, 5);
         let mut data = reminder_data(time(9, 0), 0, now);
@@ -917,6 +942,29 @@ mod tests {
         data.fired_reminders.insert(date(2026, 12, 5), vec![id]);
         data.fired_reminders.insert(date(2026, 12, 6), vec![id]);
         data.fired_reminders.insert(today, vec![id]);
+        data.completions.insert(
+            date(2025, 12, 11),
+            vec![Completion {
+                task_id: id,
+                completed_at: Utc::now(),
+            }],
+        );
+        data.completions.insert(
+            date(2025, 12, 12),
+            vec![Completion {
+                task_id: id,
+                completed_at: Utc::now(),
+            }],
+        );
+        data.completions.insert(
+            today,
+            vec![Completion {
+                task_id: id,
+                completed_at: Utc::now(),
+            }],
+        );
+        data.skipped.insert(date(2025, 12, 1), vec![id]);
+        data.skipped.insert(today, vec![id]);
         let completed_id = Uuid::new_v4();
         data.one_off_completions.insert(
             completed_id,
@@ -931,6 +979,11 @@ mod tests {
         assert!(data.fired_reminders.contains_key(&date(2026, 12, 5)));
         assert!(data.fired_reminders.contains_key(&date(2026, 12, 6)));
         assert!(data.fired_reminders.contains_key(&today));
+        assert!(!data.completions.contains_key(&date(2025, 12, 11)));
+        assert!(data.completions.contains_key(&date(2025, 12, 12)));
+        assert!(data.completions.contains_key(&today));
+        assert!(!data.skipped.contains_key(&date(2025, 12, 1)));
+        assert!(data.skipped.contains_key(&today));
         // Pruning must never resurrect a completed one-off.
         assert!(data.one_off_completions.contains_key(&completed_id));
     }

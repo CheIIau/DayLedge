@@ -95,8 +95,8 @@ fn tick(
     }
 
     let needs_write = day_changed || !delivered.is_empty();
-    if needs_write {
-        if let Err(error) = state.mutate(|data| {
+    let persisted = if needs_write {
+        match state.mutate(|data| {
             if day_changed {
                 engine::prune_history(data, today);
             }
@@ -105,16 +105,22 @@ fn tick(
             }
             Ok(())
         }) {
-            // Never swallow rollover/toast events because a transient write failed.
-            eprintln!("[scheduler] could not persist tick state: {error}");
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("[scheduler] could not persist tick state: {error}");
+                false
+            }
         }
-    }
+    } else {
+        true
+    };
 
     if let Some(yesterday) = today.pred_opt() {
         delivered_memory.retain(|(date, _, _)| *date >= yesterday);
     }
 
-    if day_changed {
+    // Keep the rollover pending until its prune/fired state is actually durable.
+    if day_changed && persisted {
         let mut last = state
             .last_logical_date
             .lock()
@@ -124,7 +130,7 @@ fn tick(
         let _ = app.emit("day-changed", today.to_string());
     }
 
-    if day_changed || !delivered.is_empty() {
+    if (day_changed && persisted) || !delivered.is_empty() {
         let _ = app.emit("state-updated", ());
     }
 

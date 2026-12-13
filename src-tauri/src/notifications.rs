@@ -56,6 +56,7 @@ fn complete_from_toast(app: &AppHandle, task_id: Uuid, logical_date: NaiveDate) 
 
     if let Err(error) = result {
         eprintln!("[notifications] could not complete task: {error}");
+        return;
     }
     let _ = app.emit("state-updated", ());
 }

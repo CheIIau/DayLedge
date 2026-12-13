@@ -5,8 +5,8 @@
 
 use crate::domain::engine::{self, day_view_at, logical_date, month_view};
 use crate::domain::models::{
-    AppData, AppSnapshot, DayView, MonthView, Priority, RecurrenceRule, Settings, SettingsPatch,
-    Tag, Task, TaskInput, WindowAnchor, WindowMode,
+    normalize_accent_color, AppData, AppSnapshot, DayView, MonthView, Priority, RecurrenceRule,
+    Settings, SettingsPatch, Tag, Task, TaskInput, WindowAnchor, WindowMode,
 };
 use crate::{storage, tray, win_dwm, AppState};
 use chrono::{Local, NaiveDate};
@@ -596,6 +596,9 @@ pub fn persist_bounds(app: &AppHandle) -> Result<(), String> {
     let Some(state) = app.try_state::<AppState>() else {
         return Ok(());
     };
+    if state.is_read_only() {
+        return Ok(());
+    }
     if state.lock_data().settings.window_bounds.compact {
         return Ok(());
     }
@@ -625,6 +628,11 @@ pub fn apply_settings(
             "data.json was written by a newer DayLedge version; changes are disabled".to_string(),
         );
     }
+    if let Some(accent) = &patch.accent_color {
+        if !accent.trim().is_empty() && normalize_accent_color(accent).is_empty() {
+            return Err("accent_color must be #RRGGBB or empty".to_string());
+        }
+    }
     let old_settings = state.lock_data().settings.clone();
     let mut desired = old_settings.clone();
     patch.apply_to(&mut desired);
@@ -648,9 +656,16 @@ pub fn apply_settings(
         }
     }
 
+    let day_start_changed = old_settings.day_start_hour != desired.day_start_hour;
     let applied = state.mutate(|data| {
         patch.apply_to(&mut data.settings);
         data.settings.sanitize();
+        if day_start_changed {
+            engine::prune_history(
+                data,
+                logical_date(Local::now(), data.settings.day_start_hour),
+            );
+        }
         Ok(data.settings.clone())
     });
 
@@ -897,7 +912,7 @@ pub fn register_shortcut(
 }
 
 fn completion_records_invalidated(existing: &Task, updated: &Task) -> bool {
-    existing.recurrence != updated.recurrence
+    existing.recurrence != updated.recurrence || existing.start_date != updated.start_date
 }
 
 fn fired_records_invalidated(existing: &Task, updated: &Task) -> bool {
@@ -914,16 +929,18 @@ fn clear_task_completion_records(data: &mut crate::domain::models::AppData, id: 
 
 /// Drops only history entries whose date is no longer scheduled after a recurrence edit.
 fn prune_task_history(data: &mut crate::domain::models::AppData, task: &Task) {
+    let is_once = matches!(task.recurrence, RecurrenceRule::Once { .. });
     data.completions.retain(|date, completions| {
         completions.retain(|completion| {
             completion.task_id != task.id
-                || engine::scheduled_on(&task.recurrence, task.start_date, *date)
+                || (!is_once && engine::scheduled_on(&task.recurrence, task.start_date, *date))
         });
         !completions.is_empty()
     });
     data.skipped.retain(|date, ids| {
         ids.retain(|id| {
-            *id != task.id || engine::scheduled_on(&task.recurrence, task.start_date, *date)
+            *id != task.id
+                || (!is_once && engine::scheduled_on(&task.recurrence, task.start_date, *date))
         });
         !ids.is_empty()
     });
@@ -933,7 +950,9 @@ fn prune_task_history(data: &mut crate::domain::models::AppData, task: &Task) {
         });
         !ids.is_empty()
     });
-    data.one_off_completions.remove(&task.id);
+    if !is_once {
+        data.one_off_completions.remove(&task.id);
+    }
 }
 
 fn clear_task_fired(data: &mut crate::domain::models::AppData, id: Uuid) {
@@ -958,7 +977,7 @@ fn clear_task_completions(data: &mut crate::domain::models::AppData, id: Uuid) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::models::{Completion, Task};
+    use crate::domain::models::{Completion, OneOffCompletion, Task};
     use chrono::{NaiveDate, NaiveTime};
 
     fn date(day: u32) -> NaiveDate {
@@ -1059,6 +1078,48 @@ mod tests {
     }
 
     #[test]
+    fn moving_a_one_off_date_keeps_its_completion() {
+        let existing = Task::new(
+            "One-off",
+            RecurrenceRule::Once {
+                date: Some(date(1)),
+            },
+            date(1),
+            None,
+            0,
+        );
+        let mut updated = existing.clone();
+        updated.recurrence = RecurrenceRule::Once {
+            date: Some(date(2)),
+        };
+        updated.start_date = date(2);
+        let mut data = AppData {
+            tasks: vec![updated.clone()],
+            one_off_completions: [(
+                existing.id,
+                OneOffCompletion {
+                    logical_date: date(1),
+                    completed_at: chrono::Utc::now(),
+                },
+            )]
+            .into_iter()
+            .collect(),
+            ..AppData::default()
+        };
+        data.completions.insert(
+            date(1),
+            vec![Completion {
+                task_id: existing.id,
+                completed_at: chrono::Utc::now(),
+            }],
+        );
+
+        prune_task_history(&mut data, &updated);
+        assert!(data.one_off_completions.contains_key(&existing.id));
+        assert!(!data.completions.contains_key(&date(1)));
+    }
+
+    #[test]
     fn recurrence_edit_keeps_history_on_still_scheduled_dates() {
         let existing = Task::new("Task", RecurrenceRule::Daily, date(1), None, 0);
         let mut updated = existing.clone();
@@ -1112,7 +1173,7 @@ mod tests {
 
         let mut moved = base.clone();
         moved.start_date = date(2);
-        assert!(!completion_records_invalidated(&base, &moved));
+        assert!(completion_records_invalidated(&base, &moved));
         assert!(!fired_records_invalidated(&base, &moved));
     }
 
