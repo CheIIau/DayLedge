@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ref } from "vue";
+import { nextTick, ref } from "vue";
 import { useTaskEditor } from "./useTaskEditor";
 import type { TaskInput } from "../types/domain";
 import { makeTask } from "../test/fixtures";
@@ -98,6 +98,18 @@ describe("useTaskEditor", () => {
     expect(editor.editorOpen.value).toBe(false);
     expect(editor.editorTask.value).toBeNull();
     expect(editor.editorDate.value).toBeUndefined();
+  });
+
+  it("restores focus to the element that opened the editor", async () => {
+    const trigger = document.createElement("button");
+    document.body.append(trigger);
+    trigger.focus();
+    const { editor } = setup();
+    editor.openNewTask();
+    editor.closeEditor();
+    await nextTick();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
   });
 
   it("surfaces a save failure and keeps the editor open", async () => {

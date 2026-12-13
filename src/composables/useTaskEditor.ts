@@ -1,4 +1,4 @@
-import { computed, ref, type Ref } from "vue";
+import { computed, nextTick, ref, type Ref } from "vue";
 import { createTask, updateTask } from "../api/commands";
 import type { Task, TaskInput } from "../types/domain";
 import { useI18n } from "../i18n";
@@ -25,12 +25,26 @@ export function useTaskEditor(options: EditorOptions) {
   const editorError = computed(() =>
     editorOpen.value ? options.error.value : null,
   );
+  let editorTrigger: HTMLElement | null = null;
+
+  function rememberTrigger(): void {
+    editorTrigger = document.activeElement as HTMLElement | null;
+  }
+
+  function restoreTrigger(): void {
+    const trigger = editorTrigger;
+    editorTrigger = null;
+    if (trigger?.isConnected) {
+      void nextTick(() => trigger.focus());
+    }
+  }
 
   function openNewTask(
     date?: string,
     title?: string,
     source: "today" | "tomorrow" | null = null,
   ): void {
+    rememberTrigger();
     editorTask.value = null;
     editorDate.value = date ?? options.today.value;
     editorInitialTitle.value = title?.trim() ?? "";
@@ -40,6 +54,7 @@ export function useTaskEditor(options: EditorOptions) {
   }
 
   function openEditTask(task: Task): void {
+    rememberTrigger();
     editorTask.value = task;
     editorDate.value = undefined;
     editorInitialTitle.value = "";
@@ -57,6 +72,7 @@ export function useTaskEditor(options: EditorOptions) {
     editorInitialTitle.value = "";
     editorQuickSource.value = null;
     options.error.value = null;
+    restoreTrigger();
   }
 
   async function saveEditor(input: TaskInput): Promise<void> {
@@ -88,6 +104,7 @@ export function useTaskEditor(options: EditorOptions) {
       editorDate.value = undefined;
       editorInitialTitle.value = "";
       editorQuickSource.value = null;
+      restoreTrigger();
       await options.refreshVisible();
     } catch (value) {
       options.error.value = errorMessage(value, t("error.save"));

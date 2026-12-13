@@ -62,6 +62,26 @@ const reminderTime = ref(props.task?.reminder_time ?? "09:00");
 
 const localError = ref<string | null>(null);
 const titleInput = ref<HTMLInputElement | null>(null);
+const modalCard = ref<HTMLElement | null>(null);
+const FOCUSABLE =
+  'button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function onModalKeydown(event: KeyboardEvent): void {
+  if (event.key !== "Tab") return;
+  const items = Array.from(
+    modalCard.value?.querySelectorAll<HTMLElement>(FOCUSABLE) ?? [],
+  );
+  if (items.length === 0) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
 
 const recurrenceOptions = computed<
   Array<{ value: RecurrenceType; label: string }>
@@ -205,7 +225,14 @@ onMounted(() => {
 
 <template>
   <div class="modal-overlay" @click.self="requestClose">
-    <div class="modal-card" role="dialog" aria-modal="true" :aria-label="task ? t('editor.editTitle') : t('editor.newTitle')">
+    <div
+      ref="modalCard"
+      class="modal-card"
+      role="dialog"
+      aria-modal="true"
+      :aria-label="task ? t('editor.editTitle') : t('editor.newTitle')"
+      @keydown="onModalKeydown"
+    >
       <header class="modal-head">
         <h2>{{ task ? t("editor.editTitle") : t("editor.newTitle") }}</h2>
         <button
