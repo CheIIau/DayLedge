@@ -749,6 +749,11 @@ pub fn apply_settings(
 pub fn set_window_mode_value(app: &AppHandle, mode: WindowMode) -> Result<(), String> {
     let state = app.state::<AppState>();
     let previous = state.lock_data().settings.clone();
+    if previous.window_mode == mode
+        && (mode != WindowMode::Standard || !previous.window_bounds.compact)
+    {
+        return Ok(());
+    }
     let settings = state.mutate(|data| {
         data.settings.window_mode = mode;
         if mode == WindowMode::Standard {
@@ -783,6 +788,9 @@ pub fn set_window_mode_value(app: &AppHandle, mode: WindowMode) -> Result<(), St
 pub fn set_always_on_top_value(app: &AppHandle, enabled: bool) -> Result<bool, String> {
     let state = app.state::<AppState>();
     let previous = state.lock_data().settings.always_on_top;
+    if previous == enabled {
+        return Ok(enabled);
+    }
     let settings = state.mutate(|data| {
         data.settings.always_on_top = enabled;
         Ok(data.settings.clone())
