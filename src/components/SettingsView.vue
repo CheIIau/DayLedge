@@ -159,6 +159,8 @@ function renameTag(tag: Tag, event: Event): void {
     return;
   }
   emit("updateTag", { id: tag.id, name });
+  // Let the backend value be the source of truth; a rejected rename reverts on refresh.
+  delete nameDrafts.value[tag.id];
 }
 
 function changeTagIcon(tag: Tag, event: Event): void {
@@ -228,7 +230,6 @@ function hourLabel(hour: number): string {
         class="settings-tab"
         :class="{ 'is-active': activeTab === tab.value }"
         :aria-selected="activeTab === tab.value"
-        :aria-controls="`settings-panel-${tab.value}`"
         :tabindex="activeTab === tab.value ? 0 : -1"
         @click="selectTab(tab.value)"
       >
@@ -771,6 +772,11 @@ function hourLabel(hour: number): string {
   border: 0;
   opacity: 0;
   cursor: pointer;
+}
+
+.accent-swatch.is-custom:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .anchor-grid {

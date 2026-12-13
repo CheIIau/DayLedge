@@ -144,6 +144,9 @@ export function useSettingsManager(options: SettingsManagerOptions) {
       })
       .finally(() => {
         removePendingPatch(patch);
+        if (pendingPatches.value.length === 0) {
+          settingsQueue = Promise.resolve();
+        }
       });
   }
 

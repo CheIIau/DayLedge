@@ -61,17 +61,6 @@ pub fn scheduled_on(rule: &RecurrenceRule, start_date: NaiveDate, date: NaiveDat
     }
 }
 
-/// Whether a task may appear on `date` (one-off tasks stay visible after their due date).
-pub fn appears_on(rule: &RecurrenceRule, start_date: NaiveDate, date: NaiveDate) -> bool {
-    match rule {
-        // A dated one-off appears on its due date even if the task was created later;
-        // it then carries over as overdue. Undated one-offs start at their creation date.
-        RecurrenceRule::Once { date: Some(due) } => date >= *due,
-        RecurrenceRule::Once { date: None } => date >= start_date,
-        other => scheduled_on(other, start_date, date),
-    }
-}
-
 /// Builds the view model for one task on one logical date using that date as "today".
 pub fn task_view_on(data: &AppData, task: &Task, date: NaiveDate) -> Option<TaskView> {
     task_view_on_at(data, task, date, date)

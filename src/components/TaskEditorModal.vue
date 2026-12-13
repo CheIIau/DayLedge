@@ -398,6 +398,7 @@ onMounted(() => {
                 type="button"
                 class="mini-pill"
                 :class="{ 'is-active': intervalDays === preset }"
+                :aria-pressed="intervalDays === preset"
                 @click="intervalDays = preset"
               >
                 {{ preset }}

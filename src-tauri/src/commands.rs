@@ -546,6 +546,7 @@ pub fn set_window_anchor(
     let width = live.map(|bounds| bounds.width).unwrap_or(saved_width);
     let height = live.map(|bounds| bounds.height).unwrap_or(saved_height);
     let (x, y) = win_dwm::move_to_anchor(&window, anchor, width, height, win_dwm::SCREEN_MARGIN)?;
+    // Read-only mode still allows a transient move, but geometry is not persisted.
     if !read_only {
         if let Err(error) = state.mutate(|data| {
             let bounds = &mut data.settings.window_bounds;

@@ -119,7 +119,7 @@ const collapseBusy = ref(false);
 const {
   selectedTaskIds,
   selectedCount,
-  selectedViews,
+  actionableViews,
   selectionCanComplete,
   selectionAllCompleted,
   clearSelection,
@@ -527,12 +527,7 @@ async function completeSelectedTasks(): Promise<void> {
   const date =
     view.value === "calendar" ? selectedDate.value : today.value;
   if (!date || date > today.value) return;
-  const ids = selectedViews.value
-    .filter(
-      (item) =>
-        date === today.value || item.task.recurrence.type !== "once",
-    )
-    .map((item) => item.task.id);
+  const ids = actionableViews.value.map((item) => item.task.id);
   if (ids.length === 0) {
     clearSelection();
     return;
@@ -656,6 +651,14 @@ function currentContextTask(): Task | null {
   const task = contextMenu.value?.task;
   if (!task) return null;
   return findTaskById(task.id);
+}
+
+function handleContextMenu(event: MouseEvent): void {
+  if (busy.value) {
+    event.preventDefault();
+    return;
+  }
+  onContextMenu(event);
 }
 
 function editContextTask(): void {
@@ -1025,7 +1028,7 @@ onBeforeUnmount(() => {
   <div
     class="app-shell"
     :class="{ 'is-compact': compact, 'is-standard': standard }"
-    @contextmenu="onContextMenu"
+    @contextmenu="handleContextMenu"
   >
     <template v-if="compact && snapshot">
       <CompactPill

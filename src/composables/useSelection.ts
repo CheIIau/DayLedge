@@ -36,22 +36,24 @@ export function useSelection(options: SelectionOptions) {
       selectedIdSet.value.has(item.task.id),
     ),
   );
+  const actionableViews = computed(() =>
+    selectedViews.value.filter(
+      (item) =>
+        options.view.value === "today" ||
+        item.task.recurrence.type !== "once",
+    ),
+  );
   const selectionCanComplete = computed(
     () =>
-      selectedViews.value.length > 0 &&
-      selectedViews.value.some(
-        (item) =>
-          options.view.value === "today" ||
-          item.task.recurrence.type !== "once",
-      ) &&
+      actionableViews.value.length > 0 &&
       (options.view.value === "today" ||
         (options.view.value === "calendar" &&
           options.selectedDate.value <= options.today.value)),
   );
   const selectionAllCompleted = computed(
     () =>
-      selectedViews.value.length > 0 &&
-      selectedViews.value.every((item) => item.completed),
+      actionableViews.value.length > 0 &&
+      actionableViews.value.every((item) => item.completed),
   );
 
   function clearSelection(): void {
@@ -83,6 +85,7 @@ export function useSelection(options: SelectionOptions) {
     selectedTaskIds,
     selectedCount,
     selectedViews,
+    actionableViews,
     selectionCanComplete,
     selectionAllCompleted,
     clearSelection,
