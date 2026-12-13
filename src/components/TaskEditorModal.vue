@@ -13,7 +13,7 @@ import {
 import Icons from "./Icons.vue";
 import ToggleSwitch from "./ToggleSwitch.vue";
 
-type RecurrenceType = "once" | "daily" | "weekly" | "monthly" | "yearly";
+type RecurrenceType = "once" | "daily" | "weekly" | "monthly" | "yearly" | "every_n_days";
 
 const props = defineProps<{
   task?: Task | null;
@@ -54,6 +54,8 @@ const weekdays = ref<number[]>(
 const monthlyDay = ref(rule?.type === "monthly" ? rule.day : seedDate.getDate());
 const yearlyMonth = ref(rule?.type === "yearly" ? rule.month : seedDate.getMonth() + 1);
 const yearlyDay = ref(rule?.type === "yearly" ? rule.day : seedDate.getDate());
+const intervalDays = ref(rule?.type === "every_n_days" ? rule.days : 14);
+const intervalPresets = [7, 14, 30, 90, 180];
 
 const reminderEnabled = ref(Boolean(props.task?.reminder_time));
 const reminderTime = ref(props.task?.reminder_time ?? "09:00");
@@ -69,6 +71,7 @@ const recurrenceOptions = computed<
   { value: "weekly", label: t("recurrence.weekly") },
   { value: "monthly", label: t("recurrence.monthly") },
   { value: "yearly", label: t("recurrence.yearly") },
+  { value: "every_n_days", label: t("recurrence.everyNDays") },
 ]);
 
 const priorityOptions = computed<Array<{ value: Priority; label: string }>>(() => [
@@ -127,6 +130,8 @@ function buildRecurrence(): RecurrenceRule {
       return { type: "monthly", day: monthlyDay.value };
     case "yearly":
       return { type: "yearly", month: yearlyMonth.value, day: yearlyDay.value };
+    case "every_n_days":
+      return { type: "every_n_days", days: intervalDays.value };
   }
 }
 
@@ -140,6 +145,15 @@ function submit(): void {
   }
   if (recurrenceType.value === "weekly" && weekdays.value.length === 0) {
     localError.value = t("editor.weekdayRequired");
+    return;
+  }
+  if (
+    recurrenceType.value === "every_n_days" &&
+    (!Number.isFinite(intervalDays.value) ||
+      intervalDays.value < 1 ||
+      intervalDays.value > 3650)
+  ) {
+    localError.value = t("editor.intervalInvalid");
     return;
   }
   if (reminderEnabled.value && !reminderTime.value) {
@@ -361,6 +375,35 @@ onMounted(() => {
             </div>
           </div>
 
+          <div v-else-if="recurrenceType === 'every_n_days'" class="field">
+            <label for="interval-days">{{ t("editor.intervalDays") }}</label>
+            <div class="interval-row">
+              <input
+                id="interval-days"
+                v-model.number="intervalDays"
+                class="text-input tabular interval-input"
+                type="number"
+                min="1"
+                max="3650"
+                step="1"
+                :aria-describedby="'interval-range'"
+              />
+              <span id="interval-range" class="setting-hint">{{ t("editor.intervalRange") }}</span>
+            </div>
+            <div class="quick-dates">
+              <button
+                v-for="preset in intervalPresets"
+                :key="preset"
+                type="button"
+                class="mini-pill"
+                :class="{ 'is-active': intervalDays === preset }"
+                @click="intervalDays = preset"
+              >
+                {{ preset }}
+              </button>
+            </div>
+          </div>
+
           <div class="reminder-block">
             <div class="reminder-row">
               <span class="field-label">{{ t("editor.reminder") }}</span>
@@ -546,6 +589,30 @@ onMounted(() => {
   display: flex;
   gap: 4px;
   margin-top: 2px;
+}
+
+.mini-pill.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+}
+
+.interval-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.interval-input {
+  width: 88px;
+  flex: 0 0 88px;
+}
+
+.interval-row .setting-hint {
+  margin: 0;
+  max-width: none;
+  font-size: 10.5px;
+  color: var(--text-tertiary);
 }
 
 .mini-pill {

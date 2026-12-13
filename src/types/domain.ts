@@ -7,6 +7,7 @@ export type WindowMode = "widget" | "standard";
 export type Backdrop = "mica" | "solid";
 export type ResolvedTheme = "dark" | "light";
 export type Priority = "normal" | "important";
+export type WindowAnchor = "top_left" | "top_right" | "bottom_left" | "bottom_right";
 
 export interface Tag {
   id: string;
@@ -42,6 +43,8 @@ export interface Settings {
   autostart: boolean;
   global_shortcut: string;
   notifications_enabled: boolean;
+  /** `#RRGGBB`, or empty for the theme default accent. */
+  accent_color: string;
   window_bounds: WindowBounds;
 }
 
@@ -50,7 +53,8 @@ export type RecurrenceRule =
   | { type: "daily" }
   | { type: "weekly"; weekdays: number[] }
   | { type: "monthly"; day: number }
-  | { type: "yearly"; month: number; day: number };
+  | { type: "yearly"; month: number; day: number }
+  | { type: "every_n_days"; days: number };
 
 export interface Task {
   id: string;
@@ -135,6 +139,7 @@ export type SettingsPatch = Partial<
     | "autostart"
     | "global_shortcut"
     | "notifications_enabled"
+    | "accent_color"
   >
 >;
 

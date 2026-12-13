@@ -12,6 +12,7 @@ export function makeSettings(overrides: Partial<Settings> = {}): Settings {
     autostart: false,
     global_shortcut: "Ctrl+Alt+T",
     notifications_enabled: true,
+    accent_color: "",
     window_bounds: { x: null, y: null, width: 336, height: 460, compact: false },
     ...overrides,
   };

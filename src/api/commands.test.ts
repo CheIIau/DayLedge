@@ -37,6 +37,18 @@ describe("typed command wrappers", () => {
       skipped: true,
     });
 
+    await api.setTasksCompleted(["task-1", "task-2"], "2026-12-13", true);
+    expect(invokeMock).toHaveBeenLastCalledWith("set_tasks_completed", {
+      ids: ["task-1", "task-2"],
+      date: "2026-12-13",
+      completed: true,
+    });
+
+    await api.setWindowAnchor("top_left");
+    expect(invokeMock).toHaveBeenLastCalledWith("set_window_anchor", {
+      anchor: "top_left",
+    });
+
     await api.reorderTasks(["task-2", "task-1"]);
     expect(invokeMock).toHaveBeenLastCalledWith("reorder_tasks", {
       ids: ["task-2", "task-1"],

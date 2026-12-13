@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Current on-disk schema version.
-pub const SCHEMA_VERSION: u32 = 2;
+pub const SCHEMA_VERSION: u32 = 3;
 
 /// Palette keys accepted for tags. The frontend maps these to theme-aware colors.
 pub const TAG_COLORS: [&str; 8] = [
@@ -77,6 +77,16 @@ pub enum Backdrop {
     #[default]
     Mica,
     Solid,
+}
+
+/// One-click window placement presets inside the primary work area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowAnchor {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
 }
 
 /// Persisted window geometry in logical pixels.
@@ -204,6 +214,8 @@ pub struct Settings {
     pub autostart: bool,
     pub global_shortcut: String,
     pub notifications_enabled: bool,
+    /// Optional custom accent color in `#RRGGBB`; empty means the Fluent default.
+    pub accent_color: String,
     pub window_bounds: WindowBounds,
 }
 
@@ -220,6 +232,7 @@ impl Default for Settings {
             autostart: false,
             global_shortcut: "Ctrl+Alt+T".to_string(),
             notifications_enabled: true,
+            accent_color: String::new(),
             window_bounds: WindowBounds::default(),
         }
     }
@@ -234,6 +247,7 @@ impl Settings {
         if self.global_shortcut.trim().is_empty() {
             self.global_shortcut = "Ctrl+Alt+T".to_string();
         }
+        self.accent_color = normalize_accent_color(&self.accent_color);
         // Compact mode exists only for the widget; never persist an impossible combination.
         if self.window_mode == WindowMode::Standard {
             self.window_bounds.compact = false;
@@ -255,6 +269,8 @@ pub struct SettingsPatch {
     pub autostart: Option<bool>,
     pub global_shortcut: Option<String>,
     pub notifications_enabled: Option<bool>,
+    /// Empty string resets to the Fluent default accent.
+    pub accent_color: Option<String>,
 }
 
 impl SettingsPatch {
@@ -290,6 +306,20 @@ impl SettingsPatch {
         if let Some(value) = self.notifications_enabled {
             settings.notifications_enabled = value;
         }
+        if let Some(value) = &self.accent_color {
+            settings.accent_color = value.clone();
+        }
+    }
+}
+
+/// Normalizes a user accent color; invalid or empty values fall back to the theme default.
+pub fn normalize_accent_color(value: &str) -> String {
+    let color = value.trim().to_ascii_lowercase();
+    let bytes = color.as_bytes();
+    if bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(u8::is_ascii_hexdigit) {
+        color
+    } else {
+        String::new()
     }
 }
 
@@ -315,6 +345,10 @@ pub enum RecurrenceRule {
     Yearly {
         month: u32,
         day: u32,
+    },
+    /// Fixed interval in days, anchored to `start_date` (1..=3650).
+    EveryNDays {
+        days: u32,
     },
 }
 
@@ -343,6 +377,11 @@ impl RecurrenceRule {
                     return Err("yearly day must be within 1..=31".into());
                 }
             }
+            RecurrenceRule::EveryNDays { days } => {
+                if !(1..=3650).contains(days) {
+                    return Err("interval days must be within 1..=3650".into());
+                }
+            }
             RecurrenceRule::Once { .. } | RecurrenceRule::Daily => {}
         }
         Ok(())
@@ -366,6 +405,7 @@ impl RecurrenceRule {
             RecurrenceRule::Weekly { .. } => "weekly",
             RecurrenceRule::Monthly { .. } => "monthly",
             RecurrenceRule::Yearly { .. } => "yearly",
+            RecurrenceRule::EveryNDays { .. } => "every_n_days",
         }
     }
 }
@@ -525,9 +565,13 @@ impl AppData {
         let mut warnings = Vec::new();
         self.settings.sanitize();
 
-        if self.schema_version < SCHEMA_VERSION {
-            self.tags = default_tags(self.settings.language);
+        let previous_schema = self.schema_version;
+        if previous_schema < SCHEMA_VERSION {
             self.schema_version = SCHEMA_VERSION;
+        }
+        // v1 had no tag palette; v2+ must never be reset by a future schema bump.
+        if previous_schema < 2 {
+            self.tags = default_tags(self.settings.language);
         }
 
         let mut tag_ids = std::collections::HashSet::new();
@@ -737,6 +781,57 @@ mod tests {
         assert_eq!(settings.theme, ThemeSetting::Dark);
         assert_eq!(settings.day_start_hour, 0);
         assert_eq!(settings.global_shortcut, "Ctrl+Alt+T");
+    }
+
+    #[test]
+    fn settings_sanitize_keeps_only_valid_accent_hex() {
+        let mut settings = Settings {
+            accent_color: " #4CC2FF ".into(),
+            ..Settings::default()
+        };
+        settings.sanitize();
+        assert_eq!(settings.accent_color, "#4cc2ff");
+
+        settings.accent_color = "red".into();
+        settings.sanitize();
+        assert_eq!(settings.accent_color, "");
+    }
+
+    #[test]
+    fn settings_patch_can_reset_the_accent_color() {
+        let mut settings = Settings {
+            accent_color: "#ff0000".into(),
+            ..Settings::default()
+        };
+        SettingsPatch {
+            accent_color: Some(String::new()),
+            ..SettingsPatch::default()
+        }
+        .apply_to(&mut settings);
+        settings.sanitize();
+        assert_eq!(settings.accent_color, "");
+    }
+
+    #[test]
+    fn v2_documents_keep_custom_tags_after_schema_upgrade() {
+        let mut data = AppData {
+            schema_version: 2,
+            tags: vec![Tag::new("Custom", "star", "violet", 0)],
+            ..AppData::default()
+        };
+        data.sanitize();
+        assert_eq!(data.schema_version, SCHEMA_VERSION);
+        assert_eq!(data.tags.len(), 1);
+        assert_eq!(data.tags[0].name, "Custom");
+    }
+
+    #[test]
+    fn every_n_days_recurrence_validates_its_range() {
+        assert!(RecurrenceRule::EveryNDays { days: 14 }.validate().is_ok());
+        assert!(RecurrenceRule::EveryNDays { days: 0 }.validate().is_err());
+        assert!(RecurrenceRule::EveryNDays { days: 3651 }
+            .validate()
+            .is_err());
     }
 
     #[test]

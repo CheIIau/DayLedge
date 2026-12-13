@@ -20,6 +20,7 @@ const props = defineProps<{
   loading?: boolean;
   busy?: boolean;
   tags?: Tag[];
+  selectedIds?: string[];
 }>();
 
 const emit = defineEmits<{
@@ -31,6 +32,7 @@ const emit = defineEmits<{
   toggle: [view: TaskView];
   edit: [task: Task];
   delete: [task: Task];
+  selectTask: [id: string, shiftKey: boolean];
 }>();
 
 const { t } = useI18n();
@@ -40,6 +42,16 @@ const tagsById = computed(
 
 function tagFor(id: string | null): Tag | undefined {
   return id ? tagsById.value.get(id) : undefined;
+}
+
+function isSelected(id: string): boolean {
+  return props.selectedIds?.includes(id) ?? false;
+}
+
+function onRowClick(event: MouseEvent, id: string): void {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, input, textarea, select, a")) return;
+  emit("selectTask", id, event.shiftKey);
 }
 
 interface CalendarCell {
@@ -168,7 +180,9 @@ function select(cell: CalendarCell): void {
           :view="item"
           :busy="busy"
           :tag="tagFor(item.task.tag_id)"
+          :selected="isSelected(item.task.id)"
           :toggleable="(item.task.recurrence.type !== 'once' || selected === today) && selected <= today"
+          @click="onRowClick($event, item.task.id)"
           @toggle="emit('toggle', $event)"
           @edit="emit('edit', $event)"
           @delete="emit('delete', $event)"

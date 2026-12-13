@@ -6,7 +6,7 @@
 use crate::domain::engine::{self, day_view_at, logical_date, month_view};
 use crate::domain::models::{
     AppData, AppSnapshot, DayView, MonthView, Priority, RecurrenceRule, Settings, SettingsPatch,
-    Tag, Task, TaskInput, WindowMode,
+    Tag, Task, TaskInput, WindowAnchor, WindowMode,
 };
 use crate::{storage, tray, win_dwm, AppState};
 use chrono::{Local, NaiveDate};
@@ -281,6 +281,56 @@ pub fn set_task_completed(
     Ok(view)
 }
 
+/// Checks/unchecks several task occurrences atomically for one logical day.
+///
+/// Occurrences that are not visible or not completable on that date are skipped,
+/// so a stale selection cannot fail the whole batch.
+#[tauri::command]
+pub fn set_tasks_completed(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    ids: Vec<Uuid>,
+    date: NaiveDate,
+    completed: bool,
+) -> Result<DayView, String> {
+    let view = state.mutate(|data| {
+        let today = logical_date(Local::now(), data.settings.day_start_hour);
+        if date > today {
+            return Err("future occurrences cannot be completed".into());
+        }
+        apply_task_completions(data, &ids, date, today, completed);
+        Ok(day_view_at(data, date, today))
+    })?;
+
+    let _ = app.emit("state-updated", ());
+    Ok(view)
+}
+
+fn apply_task_completions(
+    data: &mut AppData,
+    ids: &[Uuid],
+    date: NaiveDate,
+    today: NaiveDate,
+    completed: bool,
+) {
+    for id in ids {
+        let Some(task) = data.task(*id).cloned() else {
+            continue;
+        };
+        if engine::task_view_on_at(data, &task, date, today).is_none() {
+            continue;
+        }
+        match task.recurrence {
+            RecurrenceRule::Once { .. } => {
+                if date == today {
+                    engine::set_one_off_completed(data, *id, today, completed);
+                }
+            }
+            _ => engine::set_recurring_completed(data, *id, date, completed),
+        }
+    }
+}
+
 /// Skips or restores one recurring occurrence for a logical day.
 #[tauri::command]
 pub fn set_task_skipped(
@@ -468,6 +518,37 @@ pub fn set_always_on_top(app: AppHandle, enabled: bool) -> Result<bool, String> 
 #[tauri::command]
 pub fn toggle_compact(app: AppHandle) -> Result<bool, String> {
     toggle_compact_value(&app)
+}
+
+/// Moves the expanded window to a corner of the primary work area.
+#[tauri::command]
+pub fn set_window_anchor(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    anchor: WindowAnchor,
+) -> Result<(), String> {
+    let (compact, width, height, read_only) = {
+        let data = state.lock_data();
+        (
+            data.settings.window_bounds.compact,
+            data.settings.window_bounds.width,
+            data.settings.window_bounds.height,
+            state.is_read_only(),
+        )
+    };
+    if compact {
+        return Err("exit compact mode before moving the window".into());
+    }
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window is unavailable".to_string())?;
+    win_dwm::place_anchor(&window, anchor, width, height, win_dwm::SCREEN_MARGIN)?;
+    if !read_only {
+        if let Err(error) = persist_bounds(&app) {
+            state.push_warning(error);
+        }
+    }
+    Ok(())
 }
 
 /// Opens `%APPDATA%\DayLedge` in Explorer.
@@ -900,6 +981,45 @@ mod tests {
         assert_eq!(data.task(third.id).expect("third").order, 2);
 
         assert!(apply_task_order(&mut data, &[first.id, first.id]).is_err());
+    }
+
+    #[test]
+    fn batch_completion_skips_ineligible_occurrences() {
+        let recurring = Task::new("Recurring", RecurrenceRule::Daily, date(1), None, 0);
+        let one_off = Task::new(
+            "One-off",
+            RecurrenceRule::Once {
+                date: Some(date(13)),
+            },
+            date(13),
+            None,
+            1,
+        );
+        let mut data = AppData {
+            tasks: vec![recurring.clone(), one_off.clone()],
+            ..AppData::default()
+        };
+
+        apply_task_completions(
+            &mut data,
+            &[recurring.id, one_off.id],
+            date(13),
+            date(13),
+            true,
+        );
+        assert!(data.is_completed_on(recurring.id, date(13)));
+        assert!(data.one_off_completions.contains_key(&one_off.id));
+
+        apply_task_completions(
+            &mut data,
+            &[recurring.id, one_off.id],
+            date(14),
+            date(14),
+            true,
+        );
+        assert!(data.is_completed_on(recurring.id, date(14)));
+        // One-off tasks are pinned to the completion day and disappear afterwards.
+        assert!(engine::task_view_on(&data, &one_off, date(14)).is_none());
     }
 
     #[test]

@@ -25,7 +25,9 @@ import {
   reorderTasks,
   setAlwaysOnTop,
   setTaskCompleted,
+  setTasksCompleted,
   setTaskSkipped,
+  setWindowAnchor,
   toggleCompact,
   updateSettings as updateSettingsCommand,
   updateTag,
@@ -43,9 +45,11 @@ import type {
   Task,
   TaskInput,
   TaskView,
+  WindowAnchor,
 } from "./types/domain";
 import type { MainView } from "./types/ui";
 import { addDaysIso, parseIso, setLocale, toIso, useI18n } from "./i18n";
+import { accentForeground, accentHover } from "./utils/accent";
 import TitleBar from "./components/TitleBar.vue";
 import NavTabs from "./components/NavTabs.vue";
 import TodayView from "./components/TodayView.vue";
@@ -99,6 +103,7 @@ const tomorrowDraft = ref("");
 const pendingDeletes = ref<Array<{ task: Task; timer: number }>>([]);
 const hiddenTaskIds = new Set<string>();
 const skipToasts = ref<Array<{ task: Task; date: string; timer: number }>>([]);
+const selectedTaskIds = ref<string[]>([]);
 
 const settings = computed(() => snapshot.value?.settings ?? null);
 const tags = computed(() => snapshot.value?.tags ?? []);
@@ -172,6 +177,36 @@ const contextCanTogglePriority = computed(
   () => Boolean(contextTask.value) && !contextCompleted.value,
 );
 const editorError = computed(() => (editorOpen.value ? error.value : null));
+const selectedIdSet = computed(() => new Set(selectedTaskIds.value));
+const selectedCount = computed(() => selectedTaskIds.value.length);
+const selectionDay = computed<DayView | null>(() => {
+  if (view.value === "today") return todayView.value;
+  if (view.value === "tomorrow") return tomorrowView.value;
+  if (
+    view.value === "calendar" &&
+    activeDay.value &&
+    activeDay.value.date === selectedDate.value
+  ) {
+    return activeDay.value;
+  }
+  return null;
+});
+const selectedViews = computed(() =>
+  (selectionDay.value?.tasks ?? []).filter((item) =>
+    selectedIdSet.value.has(item.task.id),
+  ),
+);
+const selectionCanComplete = computed(
+  () =>
+    selectedViews.value.length > 0 &&
+    (view.value === "today" ||
+      (view.value === "calendar" && selectedDate.value <= today.value)),
+);
+const selectionAllCompleted = computed(
+  () =>
+    selectedViews.value.length > 0 &&
+    selectedViews.value.every((item) => item.completed),
+);
 const activeViewError = computed(() => {
   if (view.value === "tomorrow") return tomorrowError.value;
   if (view.value === "calendar") return calendarError.value;
@@ -244,6 +279,16 @@ watchEffect(() => {
   const mica = snapshot.value?.settings.backdrop === "mica" && backdropActive.value;
   root.dataset.backdrop = mica ? "mica" : "solid";
   root.dataset.mode = snapshot.value?.settings.window_mode ?? "widget";
+  const accent = snapshot.value?.settings.accent_color?.trim() ?? "";
+  if (accent) {
+    root.style.setProperty("--accent", accent);
+    root.style.setProperty("--accent-hover", accentHover(accent));
+    root.style.setProperty("--accent-text", accentForeground(accent));
+  } else {
+    root.style.removeProperty("--accent");
+    root.style.removeProperty("--accent-hover");
+    root.style.removeProperty("--accent-text");
+  }
 });
 
 watch(compact, (isCompact) => {
@@ -252,6 +297,7 @@ watch(compact, (isCompact) => {
     settingsOpen.value = false;
     contextMenu.value = null;
     contextMenuTrigger = null;
+    clearSelection();
     error.value = null;
     refreshError.value = null;
   }
@@ -260,6 +306,7 @@ watch(compact, (isCompact) => {
 watch(view, (next) => {
   contextMenu.value = null;
   contextMenuTrigger = null;
+  clearSelection();
   if (loading.value || !today.value) return;
   if (next === "calendar") {
     void ensureCalendar();
@@ -415,6 +462,7 @@ async function loadAllTasks(showLoading = true): Promise<void> {
 
 function changeMonth(delta: number): void {
   if (!today.value) return;
+  clearSelection();
   const next = new Date(calendarYear.value, calendarMonth.value - 1 + delta, 1);
   calendarYear.value = next.getFullYear();
   calendarMonth.value = next.getMonth() + 1;
@@ -425,6 +473,7 @@ function changeMonth(delta: number): void {
 
 function jumpToToday(): void {
   if (!today.value) return;
+  clearSelection();
   const date = parseIso(today.value);
   calendarYear.value = date.getFullYear();
   calendarMonth.value = date.getMonth() + 1;
@@ -434,6 +483,7 @@ function jumpToToday(): void {
 
 function selectDate(iso: string): void {
   if (!iso) return;
+  clearSelection();
   selectedDate.value = iso;
   const date = parseIso(iso);
   if (
@@ -516,6 +566,67 @@ async function toggleTask(item: TaskView): Promise<void> {
   }
 }
 
+function clearSelection(): void {
+  if (selectedTaskIds.value.length > 0) selectedTaskIds.value = [];
+}
+
+function toggleTaskSelection(id: string, shiftKey: boolean): void {
+  if (!shiftKey) return;
+  const next = new Set(selectedTaskIds.value);
+  if (next.has(id)) next.delete(id);
+  else next.add(id);
+  selectedTaskIds.value = [...next];
+}
+
+async function completeSelectedTasks(): Promise<void> {
+  if (busy.value || !selectionCanComplete.value) return;
+  const date =
+    view.value === "calendar" ? selectedDate.value : today.value;
+  if (!date || date > today.value) return;
+  const ids = selectedViews.value
+    .filter(
+      (item) =>
+        date === today.value || item.task.recurrence.type !== "once",
+    )
+    .map((item) => item.task.id);
+  if (ids.length === 0) {
+    clearSelection();
+    return;
+  }
+  const completed = !selectionAllCompleted.value;
+  busy.value = true;
+  error.value = null;
+  dataEpoch += 1;
+  try {
+    const updated = await setTasksCompleted(ids, date, completed);
+    if (date === today.value) todayView.value = filterHiddenDay(updated);
+    if (view.value === "calendar" && date === selectedDate.value) {
+      activeDay.value = filterHiddenDay(updated);
+    }
+    clearSelection();
+  } catch (value) {
+    error.value = errorMessage(value, t("error.save"));
+  } finally {
+    busy.value = false;
+  }
+}
+
+function deleteSelectedTasks(): void {
+  const tasks = selectedTaskIds.value
+    .map((id) => findTaskById(id))
+    .filter((task): task is Task => Boolean(task));
+  clearSelection();
+  for (const task of tasks) removeTask(task);
+}
+
+async function placeWindow(anchor: WindowAnchor): Promise<void> {
+  try {
+    await setWindowAnchor(anchor);
+  } catch (value) {
+    error.value = errorMessage(value, t("error.generic"));
+  }
+}
+
 function removeTaskLocally(id: string): void {
   todayView.value = filterHiddenDay(todayView.value);
   tomorrowView.value = filterHiddenDay(tomorrowView.value);
@@ -559,6 +670,7 @@ function removeTask(task: Task): void {
   editorOpen.value = false;
   error.value = null;
   dataEpoch += 1;
+  selectedTaskIds.value = selectedTaskIds.value.filter((id) => id !== task.id);
   skipToasts.value = skipToasts.value.filter(
     (item) => item.task.id !== task.id,
   );
@@ -590,6 +702,7 @@ function openEditTask(task: Task): void {
   editorQuickSource.value = null;
   editorOpen.value = true;
   error.value = null;
+  clearSelection();
 }
 
 function findTaskById(id: string): Task | null {
@@ -753,6 +866,7 @@ async function skipTask(task: Task): Promise<void> {
   try {
     const updated = await setTaskSkipped(task.id, date, true);
     todayView.value = filterHiddenDay(updated);
+    selectedTaskIds.value = selectedTaskIds.value.filter((id) => id !== task.id);
     const timer = window.setTimeout(() => {
       skipToasts.value = skipToasts.value.filter(
         (item) => item.task.id !== task.id,
@@ -992,6 +1106,7 @@ function toggleSettings(): void {
   editorOpen.value = false;
   contextMenu.value = null;
   contextMenuTrigger = null;
+  clearSelection();
   error.value = null;
 }
 
@@ -1189,7 +1304,7 @@ onBeforeUnmount(() => {
         </button>
       </div>
 
-      <main class="content">
+      <main class="content" :class="{ 'has-selection': selectedCount > 0 }">
         <div v-if="loading" class="empty-state full-state">
           <span class="empty-body">{{ t("common.loading") }}</span>
         </div>
@@ -1212,6 +1327,7 @@ onBeforeUnmount(() => {
             @back="settingsOpen = false"
             @patch="queueSettingsPatch"
             @open-folder="openFolder"
+            @place-window="placeWindow"
             @create-tag="createNewTag"
             @update-tag="saveTag"
             @delete-tag="removeTag"
@@ -1223,12 +1339,14 @@ onBeforeUnmount(() => {
             :busy="busy"
             :quick-title="quickDraft"
             :tags="tags"
+            :selected-ids="selectedTaskIds"
             :add-quick-task="quickAdd"
             @update:quick-title="quickDraft = $event"
             @add-full="openNewTask(today, $event, 'today')"
             @toggle="toggleTask"
             @edit="openEditTask"
             @delete="removeTask"
+            @select="toggleTaskSelection"
             @reorder="reorderVisibleTasks"
           />
 
@@ -1251,12 +1369,14 @@ onBeforeUnmount(() => {
             :empty-body="t('tomorrow.emptyBody')"
             :all-done-text="t('tomorrow.allDone')"
             future
+            :selected-ids="selectedTaskIds"
             :add-quick-task="quickAddTomorrow"
             @update:quick-title="tomorrowDraft = $event"
             @add-full="openNewTask(tomorrowDate, $event, 'tomorrow')"
             @toggle="toggleTask"
             @edit="openEditTask"
             @delete="removeTask"
+            @select="toggleTaskSelection"
             @reorder="reorderVisibleTasks"
           />
 
@@ -1277,6 +1397,7 @@ onBeforeUnmount(() => {
             :loading="monthLoading"
             :busy="busy"
             :tags="tags"
+            :selected-ids="selectedTaskIds"
             @previous="changeMonth(-1)"
             @next="changeMonth(1)"
             @jump-today="jumpToToday"
@@ -1285,6 +1406,7 @@ onBeforeUnmount(() => {
             @toggle="toggleTask"
             @edit="openEditTask"
             @delete="removeTask"
+            @select-task="toggleTaskSelection"
           />
 
           <div v-else-if="view === 'calendar'" class="empty-state full-state">
@@ -1304,9 +1426,11 @@ onBeforeUnmount(() => {
             :tags="tags"
             :loading="allLoading"
             :busy="busy"
+            :selected-ids="selectedTaskIds"
             @add="openNewTask()"
             @edit="openEditTask"
             @delete="removeTask"
+            @select="toggleTaskSelection"
           />
 
           <div v-else-if="view === 'all'" class="empty-state full-state">
@@ -1322,6 +1446,43 @@ onBeforeUnmount(() => {
           </div>
         </template>
       </main>
+
+      <div
+        v-if="selectedCount > 0"
+        class="selection-bar"
+        role="toolbar"
+        :aria-label="t('selection.count', { count: selectedCount })"
+      >
+        <span class="selection-count">{{
+          t("selection.count", { count: selectedCount })
+        }}</span>
+        <button
+          v-if="selectionCanComplete"
+          type="button"
+          class="selection-action primary"
+          :disabled="busy"
+          @click="completeSelectedTasks"
+        >
+          {{ selectionAllCompleted ? t("selection.markUndone") : t("selection.markDone") }}
+        </button>
+        <button
+          type="button"
+          class="selection-action danger"
+          :disabled="busy"
+          @click="deleteSelectedTasks"
+        >
+          {{ t("selection.delete") }}
+        </button>
+        <button
+          type="button"
+          class="icon-btn small"
+          :aria-label="t('selection.clear')"
+          :title="t('selection.clear')"
+          @click="clearSelection"
+        >
+          <Icons name="close" :size="11" />
+        </button>
+      </div>
     </template>
 
     <TaskEditorModal
@@ -1480,6 +1641,10 @@ onBeforeUnmount(() => {
   min-height: 0;
 }
 
+.content.has-selection {
+  padding-bottom: 38px;
+}
+
 .full-state {
   height: 100%;
 }
@@ -1515,6 +1680,63 @@ onBeforeUnmount(() => {
   gap: 6px;
   max-width: calc(100vw - 28px);
   transform: translateX(-50%);
+}
+
+.selection-bar {
+  position: fixed;
+  left: 50%;
+  bottom: 12px;
+  z-index: 25;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  max-width: calc(100vw - 20px);
+  padding: 5px 5px 5px 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  background: var(--bg-elevated);
+  box-shadow: 0 10px 26px rgb(0 0 0 / 34%);
+  transform: translateX(-50%);
+}
+
+.selection-count {
+  min-width: 0;
+  padding-right: 3px;
+  color: var(--text-secondary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.selection-action {
+  min-height: 25px;
+  padding: 0 7px;
+  border-radius: calc(var(--radius-control) - 1px);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.selection-action:hover {
+  background: var(--bg-card-hover);
+}
+
+.selection-action.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+
+.selection-action.primary:hover {
+  background: var(--accent-hover);
+}
+
+.selection-action.danger {
+  color: var(--danger);
+}
+
+.selection-action.danger:hover {
+  background: var(--danger-bg);
 }
 
 .undo-toast {

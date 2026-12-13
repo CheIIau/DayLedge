@@ -1,7 +1,9 @@
 //! Windows 11 shell integration: DWM chrome, Mica backdrop, theme detection,
 //! work-area placement and window modes.
 
-use crate::domain::models::{Backdrop, Language, Settings, ThemeSetting, WindowBounds, WindowMode};
+use crate::domain::models::{
+    Backdrop, Language, Settings, ThemeSetting, WindowAnchor, WindowBounds, WindowMode,
+};
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, WebviewWindow};
 #[cfg(windows)]
@@ -221,11 +223,34 @@ pub fn place_bottom_right(
     height: u32,
     margin: i32,
 ) -> Result<(), String> {
+    place_anchor(window, WindowAnchor::BottomRight, width, height, margin)
+}
+
+/// Places the window in a corner of the primary monitor work area.
+pub fn place_anchor(
+    window: &WebviewWindow,
+    anchor: WindowAnchor,
+    width: u32,
+    height: u32,
+    margin: i32,
+) -> Result<(), String> {
     let (left, top, area_width, area_height) = primary_work_area_logical(window)?;
-    let x = left + area_width as i32 - width as i32 - margin;
-    let y = top + area_height as i32 - height as i32 - margin;
+    let width = width as i32;
+    let height = height as i32;
+    let x = match anchor {
+        WindowAnchor::TopLeft | WindowAnchor::BottomLeft => left + margin,
+        WindowAnchor::TopRight | WindowAnchor::BottomRight => {
+            left + area_width as i32 - width - margin
+        }
+    };
+    let y = match anchor {
+        WindowAnchor::TopLeft | WindowAnchor::TopRight => top + margin,
+        WindowAnchor::BottomLeft | WindowAnchor::BottomRight => {
+            top + area_height as i32 - height - margin
+        }
+    };
     window
-        .set_position(LogicalPosition::new(x, y))
+        .set_position(LogicalPosition::new(x.max(left), y.max(top)))
         .map_err(|error| format!("set_position failed: {error}"))
 }
 

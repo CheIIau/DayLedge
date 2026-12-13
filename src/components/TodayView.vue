@@ -16,6 +16,7 @@ const props = defineProps<{
   allDoneText?: string;
   future?: boolean;
   tags?: Tag[];
+  selectedIds?: string[];
 }>();
 
 const emit = defineEmits<{
@@ -24,6 +25,7 @@ const emit = defineEmits<{
   toggle: [view: TaskView];
   edit: [task: Task];
   delete: [task: Task];
+  select: [id: string, shiftKey: boolean];
   reorder: [ids: string[]];
 }>();
 
@@ -42,6 +44,16 @@ const tagsById = computed(
 
 function tagFor(id: string | null): Tag | undefined {
   return id ? tagsById.value.get(id) : undefined;
+}
+
+function isSelected(id: string): boolean {
+  return props.selectedIds?.includes(id) ?? false;
+}
+
+function onRowClick(event: MouseEvent, id: string): void {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, input, textarea, select, a")) return;
+  emit("select", id, event.shiftKey);
 }
 
 function canSort(item: TaskView): boolean {
@@ -178,6 +190,7 @@ async function submitQuickAdd(): Promise<void> {
             'is-drag-over': dragOverId === item.task.id,
           }"
           :draggable="canSort(item)"
+          @click="onRowClick($event, item.task.id)"
           @dragstart="onDragStart($event, item)"
           @dragover="onDragOver($event, item)"
           @drop="onDrop($event, item)"
@@ -187,6 +200,7 @@ async function submitQuickAdd(): Promise<void> {
             :view="item"
             :busy="busy"
             :tag="tagFor(item.task.tag_id)"
+            :selected="isSelected(item.task.id)"
             :toggleable="!future"
             :toggle-label="future ? t('task.futureOnly') : undefined"
             @toggle="emit('toggle', $event)"

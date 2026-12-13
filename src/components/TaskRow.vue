@@ -12,6 +12,7 @@ const props = withDefaults(
     toggleable?: boolean;
     toggleLabel?: string;
     tag?: Tag;
+    selected?: boolean;
   }>(),
   { busy: false, toggleable: true },
 );
@@ -42,7 +43,7 @@ const checkboxLabel = computed(() =>
   <div
     class="task-row"
     :data-task-id="view.task.id"
-    :class="{ 'is-done': view.completed, 'has-tag': Boolean(tag) }"
+    :class="{ 'is-done': view.completed, 'has-tag': Boolean(tag), 'is-selected': selected }"
     :style="tagStyle"
   >
     <button
@@ -157,6 +158,12 @@ const checkboxLabel = computed(() =>
 
 .task-row.has-tag:hover {
   background: color-mix(in srgb, var(--tag-color) 11%, var(--bg-card-hover));
+}
+
+.task-row.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-card));
 }
 
 .check {

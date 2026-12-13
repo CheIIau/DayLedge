@@ -54,6 +54,10 @@ pub fn scheduled_on(rule: &RecurrenceRule, start_date: NaiveDate, date: NaiveDat
                 && date.month() == *month
                 && date.day() == clamp_day(date.year(), *month, *day)
         }
+        RecurrenceRule::EveryNDays { days } => {
+            let interval = i64::from((*days).max(1));
+            date >= start_date && (date - start_date).num_days() % interval == 0
+        }
     }
 }
 
@@ -653,6 +657,20 @@ mod tests {
         assert!(scheduled_on(&rule, date(2020, 1, 1), date(2027, 2, 28)));
         assert!(!scheduled_on(&rule, date(2020, 1, 1), date(2027, 3, 1)));
         assert!(!scheduled_on(&rule, date(2020, 1, 1), date(2027, 2, 27)));
+    }
+
+    #[test]
+    fn every_n_days_is_anchored_to_the_start_date() {
+        let rule = RecurrenceRule::EveryNDays { days: 14 };
+        assert!(scheduled_on(&rule, date(2026, 12, 1), date(2026, 12, 1)));
+        assert!(scheduled_on(&rule, date(2026, 12, 1), date(2026, 12, 15)));
+        assert!(scheduled_on(&rule, date(2026, 12, 1), date(2027, 1, 12)));
+        assert!(!scheduled_on(&rule, date(2026, 12, 1), date(2026, 12, 14)));
+        assert!(!scheduled_on(&rule, date(2026, 12, 1), date(2026, 11, 30)));
+
+        let long = RecurrenceRule::EveryNDays { days: 180 };
+        assert!(scheduled_on(&long, date(2026, 1, 1), date(2026, 6, 30)));
+        assert!(!scheduled_on(&long, date(2026, 1, 1), date(2026, 6, 29)));
     }
 
     // ---- sorting & progress ---------------------------------------------------------

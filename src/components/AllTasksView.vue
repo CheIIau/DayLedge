@@ -10,12 +10,14 @@ const props = defineProps<{
   loading?: boolean;
   busy?: boolean;
   tags?: Tag[];
+  selectedIds?: string[];
 }>();
 
 const emit = defineEmits<{
   add: [];
   edit: [task: Task];
   delete: [task: Task];
+  select: [id: string, shiftKey: boolean];
 }>();
 
 const { t } = useI18n();
@@ -65,6 +67,16 @@ function clearFilters(): void {
   search.value = "";
   filter.value = "all";
   tagFilter.value = "all";
+}
+
+function isSelected(id: string): boolean {
+  return props.selectedIds?.includes(id) ?? false;
+}
+
+function onRowClick(event: MouseEvent, id: string): void {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, input, textarea, select, a")) return;
+  emit("select", id, event.shiftKey);
 }
 </script>
 
@@ -143,8 +155,9 @@ function clearFilters(): void {
           :key="task.id"
           class="template-row"
           :data-task-id="task.id"
-          :class="{ 'is-archived': task.archived, 'has-tag': Boolean(tagFor(task.tag_id)) }"
+          :class="{ 'is-archived': task.archived, 'has-tag': Boolean(tagFor(task.tag_id)), 'is-selected': isSelected(task.id) }"
           :style="tagStyle(task.tag_id)"
+          @click="onRowClick($event, task.id)"
         >
           <span class="template-mark" aria-hidden="true">
             <Icons :name="recurrenceIcon(task)" :size="14" />
@@ -358,6 +371,12 @@ function clearFilters(): void {
 
 .template-row.is-archived {
   opacity: 0.6;
+}
+
+.template-row.is-selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-card));
 }
 
 .template-mark {

@@ -91,6 +91,28 @@ describe("TaskEditorModal", () => {
     }
   });
 
+  it("saves a custom every-N-days interval anchored to the start date", async () => {
+    const wrapper = mountEditor({ initialDate: "2026-12-18" });
+    await wrapper.get("#task-title").setValue("Проверка");
+    await buttonByText(wrapper, "Каждые N дней").trigger("click");
+    await wrapper.get("#interval-days").setValue("14");
+    await wrapper.get("form").trigger("submit");
+
+    const input = wrapper.emitted("save")?.[0][0] as TaskInput | undefined;
+    expect(input!.recurrence).toEqual({ type: "every_n_days", days: 14 });
+    expect(input!.start_date).toBe("2026-12-18");
+  });
+
+  it("rejects an invalid custom interval", async () => {
+    const wrapper = mountEditor();
+    await wrapper.get("#task-title").setValue("Проверка");
+    await buttonByText(wrapper, "Каждые N дней").trigger("click");
+    await wrapper.get("#interval-days").setValue("0");
+    await wrapper.get("form").trigger("submit");
+    expect(wrapper.text()).toContain("Введите интервал от 1 до 3650 дней.");
+    expect(wrapper.emitted("save")).toBeUndefined();
+  });
+
   it("clamps a once task start date to the chosen day", async () => {
     const wrapper = mountEditor({ initialDate: "2026-12-18" });
     await wrapper.get("#task-title").setValue("Раньше якоря");

@@ -22,6 +22,8 @@ export function recurrenceLabel(task: Task, t: Translate): string {
       return t("recurrence.monthlyShort");
     case "yearly":
       return t("recurrence.yearlyShort");
+    case "every_n_days":
+      return t("recurrence.everyDaysShort", { count: rule.days });
   }
 }
 

@@ -68,7 +68,7 @@ All writes MUST be **atomic**: serialize to `data.json.tmp`, flush/sync, then at
 
 ```json
 {
-  "schema_version": 1,
+  "schema_version": 3,
   "settings": {
     "language": "ru",
     "theme": "system",
@@ -80,6 +80,7 @@ All writes MUST be **atomic**: serialize to `data.json.tmp`, flush/sync, then at
     "autostart": false,
     "global_shortcut": "Ctrl+Alt+T",
     "notifications_enabled": true,
+    "accent_color": "#4cc2ff",
     "window_bounds": {
       "x": null,
       "y": null,
@@ -144,6 +145,8 @@ Tagged enum serialized with `#[serde(tag = "type", rename_all = "snake_case")]`:
    - `day` in `1..=31`. Active when `d >= start_date` and `d.day() == min(day, days_in_month(d.year(), d.month()))`. (e.g., day `31` triggers on Feb 28 in non-leap years and Feb 29 in leap years).
 5. **`yearly`**: `{ "type": "yearly", "month": 2, "day": 29 }`
    - `month` in `1..=12`, `day` in `1..=31`. Active when `d >= start_date`, `d.month() == month`, and `d.day() == min(day, days_in_month(d.year(), month))`.
+6. **`every_n_days`**: `{ "type": "every_n_days", "days": 14 }`
+   - `days` in `1..=3650`. Active when `d >= start_date` and `(d - start_date) % days == 0`; the interval is anchored to `start_date`.
 
 ### 4.2 Logical Day Boundary (`day_start_hour`)
 - Configurable integer `0..=6` (default `0`, meaning `00:00`).
@@ -198,6 +201,7 @@ Within Today / selected date:
    - Clean scrollable task list with checkboxes, subtle recurrence badge (e.g., `Ежедн.` / `Daily`, `Пн, Ср`, `09:00`), overdue pill if applicable, hover edit/delete icons.
    - Deleting shows a 5-second undo toast; right-click opens a custom task context menu (edit, move one-off to today/tomorrow, skip a recurring occurrence, toggle priority, delete) instead of the WebView2 native menu.
    - Each task can have one tag (icon + palette color); important tasks show a flag and sort above normal ones. Tags and priority are edited in the task modal.
+   - Shift-click selects multiple rows and shows a bulk action bar for completing, un-completing, or deleting the selected tasks. Bulk completion is only available for actionable days (Today and past/today calendar days).
    - All Tasks view has title/notes search, tag filter, and all/active/archived filters.
    - Settings has a compact tag manager: rename, pick an icon, pick a palette color, add/delete tags.
    - Empty state when all tasks are done or none exist.
@@ -207,22 +211,26 @@ Within Today / selected date:
    - Quick filter tabs inside Schedule or top nav: **Today** | **Tomorrow** | **Calendar** | **All Tasks** (manage/edit/delete recurring templates and upcoming items).
 3. **Task Create / Edit Modal (Inline Drawer):**
    - Title (required, auto-focused)
-   - Recurrence selector: `Once` | `Daily` | `Weekly` | `Monthly` | `Yearly`
+   - Recurrence selector: `Once` | `Daily` | `Weekly` | `Monthly` | `Yearly` | `Every N days`
    - Contextual recurrence controls:
      - `Once`: optional date picker (with quick buttons: `Today`, `Tomorrow`, `No date`)
      - `Weekly`: 7 weekday toggle pills (`Mon..Sun` / `Пн..Вс`)
      - `Monthly`: day of month picker (`1..31`)
      - `Yearly`: month + day picker
+     - `Every N days`: numeric input `1..=3650` plus quick presets (7/14/30/90/180)
    - Reminder time toggle + `HH:MM` 24-hour time input
    - Optional short note
    - Save / Cancel / Delete
 4. **Settings View:**
+   - Divided into compact tabs: **General**, **Window**, **Tags**, **System**.
    - **Language:** English / Русский (instant live switch; auto-detect Windows locale on first launch)
    - **Theme:** System (Windows 11) / Dark / Light
+   - **Accent color:** theme default, six presets, or a custom color picker. The accent drives checkboxes, tabs, CTAs, calendar selection and focus rings with computed readable foreground text.
    - **Window Material:** Mica (Win11) / Solid
    - **Window Mode:** Floating Widget / Standard Window
    - **Always on Top:** Toggle
    - **Hide from Taskbar (Widget mode):** Toggle
+   - **Window position:** one-click top-left / top-right / bottom-left / bottom-right placement inside the primary monitor work area.
    - **Day Rollover Hour:** Dropdown `00:00` .. `06:00`
    - **Launch with Windows:** Toggle
    - **Notifications:** Enable toggle

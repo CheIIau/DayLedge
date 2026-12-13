@@ -12,6 +12,7 @@ import type {
   TagPatch,
   Task,
   TaskInput,
+  WindowAnchor,
   WindowMode,
 } from "../types/domain";
 
@@ -50,6 +51,12 @@ export const setTaskSkipped = (
   skipped: boolean,
 ): Promise<DayView> => invoke("set_task_skipped", { id, date, skipped });
 
+export const setTasksCompleted = (
+  ids: string[],
+  date: string,
+  completed: boolean,
+): Promise<DayView> => invoke("set_tasks_completed", { ids, date, completed });
+
 export const createTag = (
   name: string,
   icon: string,
@@ -73,6 +80,9 @@ export const setAlwaysOnTop = (enabled: boolean): Promise<boolean> =>
   invoke("set_always_on_top", { enabled });
 
 export const toggleCompact = (): Promise<boolean> => invoke("toggle_compact");
+
+export const setWindowAnchor = (anchor: WindowAnchor): Promise<void> =>
+  invoke("set_window_anchor", { anchor });
 
 export const openDataFolder = (): Promise<void> => invoke("open_data_folder");
 

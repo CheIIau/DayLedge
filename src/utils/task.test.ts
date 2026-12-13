@@ -33,6 +33,17 @@ describe("recurrenceLabel", () => {
     ).toMatch(/13/);
     expect(label(makeTask({ recurrence: { type: "once", date: null } }))).toBe("");
   });
+
+  it("formats a custom day interval", () => {
+    setLocale("ru");
+    expect(label(makeTask({ recurrence: { type: "every_n_days", days: 14 } }))).toBe(
+      "Каждые 14 дн.",
+    );
+    setLocale("en");
+    expect(label(makeTask({ recurrence: { type: "every_n_days", days: 180 } }))).toBe(
+      "Every 180 d.",
+    );
+  });
 });
 
 describe("recurrenceIcon", () => {
