@@ -76,11 +76,30 @@ describe("TodayView", () => {
       props: { day, quickTitle: "", addQuickTask: vi.fn() },
     });
     const rows = wrapper.findAll(".task-drag");
-    await rows[0].trigger("dragstart");
+    await rows[0].get(".drag-handle").trigger("dragstart");
     await rows[1].trigger("dragover");
     await rows[1].trigger("drop");
 
     expect(wrapper.emitted("reorder")?.[0]).toEqual([[second.id, first.id]]);
+  });
+
+  it("toggles a task by clicking its row and selects it with Ctrl", async () => {
+    const task = makeTask({
+      id: "11111111-1111-4111-8111-111111111111",
+      title: "Первая",
+    });
+    const view = makeTaskView({ task });
+    const day = makeDayView({ tasks: [view], total_count: 1 });
+    const wrapper = mount(TodayView, {
+      props: { day, quickTitle: "", addQuickTask: vi.fn() },
+    });
+
+    await wrapper.get(".task-row").trigger("click");
+    expect(wrapper.emitted("toggle")?.[0]).toEqual([view]);
+
+    await wrapper.get(".task-row").trigger("click", { ctrlKey: true });
+    expect(wrapper.emitted("select")?.[0]).toEqual([task.id, true]);
+    expect(wrapper.emitted("toggle")).toHaveLength(1);
   });
 
   it("does not reorder across priority groups", async () => {
@@ -102,7 +121,7 @@ describe("TodayView", () => {
       props: { day, quickTitle: "", addQuickTask: vi.fn() },
     });
     const rows = wrapper.findAll(".task-drag");
-    await rows[1].trigger("dragstart");
+    await rows[1].get(".drag-handle").trigger("dragstart");
     await rows[0].trigger("dragover");
     await rows[0].trigger("drop");
 
@@ -124,7 +143,7 @@ describe("TodayView", () => {
       },
     });
     expect(wrapper.get('[role="checkbox"]').attributes("disabled")).toBeDefined();
-    expect(wrapper.get(".task-drag").attributes("draggable")).toBe("false");
+    expect(wrapper.find(".drag-handle").exists()).toBe(false);
     expect(wrapper.get("input").attributes("placeholder")).toBe(
       "Добавить задачу на завтра",
     );

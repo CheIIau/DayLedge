@@ -56,12 +56,6 @@ function toggleLabel(item: TaskView): string | undefined {
   return undefined;
 }
 
-function onRowClick(event: MouseEvent, id: string): void {
-  const target = event.target as HTMLElement | null;
-  if (target?.closest("button, input, textarea, select, a")) return;
-  emit("selectTask", id, event.ctrlKey);
-}
-
 interface CalendarCell {
   iso: string;
   dayNumber: number;
@@ -191,7 +185,7 @@ function select(cell: CalendarCell): void {
           :selected="isSelected(item.task.id)"
           :toggleable="(item.task.recurrence.type !== 'once' || selected === today) && selected <= today"
           :toggle-label="toggleLabel(item)"
-          @click="onRowClick($event, item.task.id)"
+          @select="emit('selectTask', $event, true)"
           @toggle="emit('toggle', $event)"
           @edit="emit('edit', $event)"
           @delete="emit('delete', $event)"

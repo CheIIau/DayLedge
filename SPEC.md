@@ -199,7 +199,8 @@ Within Today / selected date:
 1. **Today (Default View):**
    - Header: Localized date (`12 декабря, Сб` / `Sat, Dec 12`), progress counter (`2 / 5`), compact toggle, pin toggle, settings icon.
    - Quick-add bar at top or bottom (`Enter` adds a quick task for Today; `+` button opens full task editor popover/drawer for recurrence, calendar date, and reminder time).
-   - Clean scrollable task list with checkboxes, subtle recurrence badge (e.g., `Ежедн.` / `Daily`, `Пн, Ср`, `09:00`), overdue pill if applicable, hover edit/delete icons.
+   - Clean scrollable task list. Clicking a task row toggles completion; `Ctrl+click` selects multiple rows; dragging starts only from the six-dot grip to the left of the checkbox.
+   - Subtle recurrence badge (e.g., `Ежедн.` / `Daily`, `Пн, Ср`, `09:00`), overdue pill if applicable, hover edit/delete icons.
    - Deleting shows a 5-second undo toast; right-click opens a custom task context menu (edit, move one-off to today/tomorrow, skip a recurring occurrence, toggle priority, delete) instead of the WebView2 native menu.
    - Each task can have one tag (icon + palette color); important tasks show a flag and sort above normal ones. Tags and priority are edited in the task modal.
    - Ctrl-click selects multiple rows and shows a bulk action bar for completing, un-completing, or deleting the selected tasks. Bulk completion is only available for actionable days (Today and past/today calendar days).

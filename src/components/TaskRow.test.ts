@@ -33,6 +33,32 @@ describe("TaskRow", () => {
     expect(wrapper.emitted("toggle")?.[0]).toEqual([view]);
   });
 
+  it("toggles completion when the row is clicked", async () => {
+    const { wrapper, view } = mountRow();
+    await wrapper.get(".task-row").trigger("click");
+    expect(wrapper.emitted("toggle")?.[0]).toEqual([view]);
+  });
+
+  it("selects with Ctrl+click instead of toggling", async () => {
+    const { wrapper, view } = mountRow();
+    await wrapper.get(".task-row").trigger("click", { ctrlKey: true });
+    expect(wrapper.emitted("select")?.[0]).toEqual([view.task.id]);
+    expect(wrapper.emitted("toggle")).toBeUndefined();
+  });
+
+  it("selects with Ctrl+click on the checkbox", async () => {
+    const { wrapper, view } = mountRow();
+    await wrapper.get('[role="checkbox"]').trigger("click", { ctrlKey: true });
+    expect(wrapper.emitted("select")?.[0]).toEqual([view.task.id]);
+    expect(wrapper.emitted("toggle")).toBeUndefined();
+  });
+
+  it("does not toggle when the occurrence is locked", async () => {
+    const { wrapper } = mountRow({}, { toggleable: false });
+    await wrapper.get(".task-row").trigger("click");
+    expect(wrapper.emitted("toggle")).toBeUndefined();
+  });
+
   it("marks completed rows and shows the overdue pill", () => {
     const { wrapper } = mountRow({
       completed: true,
@@ -50,6 +76,7 @@ describe("TaskRow", () => {
     await wrapper.get('[aria-label="Удалить задачу"]').trigger("click");
     expect(wrapper.emitted("edit")?.[0]).toEqual([view.task]);
     expect(wrapper.emitted("delete")?.[0]).toEqual([view.task]);
+    expect(wrapper.emitted("toggle")).toBeUndefined();
   });
 
   it("shows the tag and important marker", () => {
@@ -66,6 +93,23 @@ describe("TaskRow", () => {
     expect(wrapper.text()).toContain("Дом");
     expect(wrapper.get('[aria-label="Важная задача"]')).toBeDefined();
     expect(wrapper.classes()).toContain("has-tag");
+  });
+
+  it("shows a drag handle only for sortable rows", async () => {
+    const plain = mountRow().wrapper;
+    expect(plain.find(".drag-handle").exists()).toBe(false);
+    expect(plain.find(".drag-spacer").exists()).toBe(true);
+
+    const sortable = mountRow({}, { sortable: true }).wrapper;
+    const handle = sortable.get(".drag-handle");
+    expect(handle.attributes("draggable")).toBe("true");
+    await handle.trigger("click");
+    expect(sortable.emitted("toggle")).toBeUndefined();
+  });
+
+  it("disables the drag handle while busy", () => {
+    const { wrapper } = mountRow({}, { sortable: true, busy: true });
+    expect(wrapper.get(".drag-handle").attributes("draggable")).toBe("false");
   });
 
   it("disables actions while busy or when the occurrence cannot be toggled", () => {

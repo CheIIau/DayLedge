@@ -28,6 +28,7 @@
 
 - **Два режима окна:** компактный виджет в углу экрана и обычное окно Windows. Режим «поверх всех окон», сворачивание в пилюлю с прогрессом, быстрая расстановка по четырём углам рабочего стола.
 - **Задачи:** разовые и повторяющиеся — ежедневно, по дням недели, по числу месяца, ежегодно и каждые N дней. Заметки, теги с иконками и цветами, приоритет, напоминания.
+- **Быстрое выполнение:** клик по строке задачи отмечает её выполненной, `Ctrl+клик` выделяет несколько задач, а перетаскивание начинается только за шеститочечную ручку слева от чекбокса.
 - **Экраны:** Сегодня, Завтра, Календарь с отметками дней и Все задачи с поиском, фильтром по тегу и архивом.
 - **Уведомления Windows 11:** нативные toast-уведомления с кнопками «Выполнено» и «Отложить на 10 минут».
 - **Массовые действия:** `Ctrl+клик` выделяет несколько задач; их можно выполнить, снять выполнение или удалить. Удаление и пропуск повторяющейся задачи можно отменить в течение 5 секунд.
@@ -38,7 +39,7 @@
 
 ### Установка
 
-1. Скачайте установщик со страницы [**Releases**](https://github.com/CheIIau/DayLedge/releases/latest): `DayLedge_0.1.0_x64-setup.exe`.
+1. Скачайте установщик со страницы [**Releases**](https://github.com/CheIIau/DayLedge/releases/latest): `DayLedge_0.2.0_x64-setup.exe`.
 2. Запустите его. Права администратора не нужны — установка идёт в профиль пользователя.
 3. Либо скачайте портативный `DayLedge.exe` и запускайте его без установки.
 
@@ -83,7 +84,7 @@ npm run tauri build    # release-сборка и NSIS-установщик
 
 ```text
 src-tauri/target/release/DayLedge.exe
-src-tauri/target/release/bundle/nsis/DayLedge_0.1.0_x64-setup.exe
+src-tauri/target/release/bundle/nsis/DayLedge_0.2.0_x64-setup.exe
 ```
 
 ### Проверки
@@ -97,7 +98,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-В проекте 102 frontend-теста и 73 Rust-теста.
+В проекте 110 frontend-тестов и 73 Rust-теста.
 
 ### Структура
 
@@ -124,6 +125,7 @@ UI_DESIGN.md              Дизайн-система и правила инте
 
 - **Two window modes:** a compact always-available widget and a regular Windows window. Always-on-top, collapse into a progress pill, and one-click placement in any screen corner.
 - **Tasks:** one-off and recurring — daily, selected weekdays, monthly, yearly, and every N days. Notes, colored tags with icons, priority, and reminders.
+- **Fast completion:** click a task row to complete it, `Ctrl+click` to select several tasks, and drag only by the six-dot handle to the left of the checkbox.
 - **Views:** Today, Tomorrow, a month calendar with task dots, and All Tasks with search, tag filter and archive.
 - **Windows 11 notifications:** native toasts with **Done** and **Snooze 10 min** actions.
 - **Bulk actions:** `Ctrl+click` selects multiple tasks to complete, un-complete or delete. Deletions and skipped recurring occurrences can be undone for 5 seconds.
@@ -134,7 +136,7 @@ UI_DESIGN.md              Дизайн-система и правила инте
 
 ### Install
 
-1. Download `DayLedge_0.1.0_x64-setup.exe` from [**Releases**](https://github.com/CheIIau/DayLedge/releases/latest).
+1. Download `DayLedge_0.2.0_x64-setup.exe` from [**Releases**](https://github.com/CheIIau/DayLedge/releases/latest).
 2. Run the installer. No administrator rights are required — it installs per user.
 3. Or download the portable `DayLedge.exe` and run it without installing.
 
@@ -177,7 +179,7 @@ Artifacts:
 
 ```text
 src-tauri/target/release/DayLedge.exe
-src-tauri/target/release/bundle/nsis/DayLedge_0.1.0_x64-setup.exe
+src-tauri/target/release/bundle/nsis/DayLedge_0.2.0_x64-setup.exe
 ```
 
 ### Checks
@@ -191,7 +193,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
-The project has 102 frontend tests and 73 Rust tests.
+The project has 110 frontend tests and 73 Rust tests.
 
 ### Project layout
 

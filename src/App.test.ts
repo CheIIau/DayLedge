@@ -229,7 +229,7 @@ describe("App", () => {
     await flushPromises();
 
     const rows = wrapper.findAll(".task-drag");
-    await rows[0].trigger("dragstart");
+    await rows[0].get(".drag-handle").trigger("dragstart");
     await rows[1].trigger("dragover");
     await rows[1].trigger("drop");
     await flushPromises();
@@ -333,8 +333,8 @@ describe("App", () => {
     await flushPromises();
 
     const rows = wrapper.findAll(".task-drag");
-    await rows[0].trigger("click", { ctrlKey: true });
-    await rows[1].trigger("click", { ctrlKey: true });
+    await rows[0].get(".task-row").trigger("click", { ctrlKey: true });
+    await rows[1].get(".task-row").trigger("click", { ctrlKey: true });
     expect(wrapper.text()).toContain("Выбрано: 2");
     expect(wrapper.findAll(".task-row.is-selected")).toHaveLength(2);
 
@@ -372,8 +372,8 @@ describe("App", () => {
     await flushPromises();
 
     const rows = wrapper.findAll(".task-drag");
-    await rows[0].trigger("click", { ctrlKey: true });
-    await rows[1].trigger("click", { ctrlKey: true });
+    await rows[0].get(".task-row").trigger("click", { ctrlKey: true });
+    await rows[1].get(".task-row").trigger("click", { ctrlKey: true });
     await wrapper.get(".selection-action.danger").trigger("click");
 
     expect(wrapper.findAll(".undo-toast")).toHaveLength(2);

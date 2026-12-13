@@ -13,14 +13,18 @@ const props = withDefaults(
     toggleLabel?: string;
     tag?: Tag;
     selected?: boolean;
+    sortable?: boolean;
   }>(),
-  { busy: false, toggleable: true },
+  { busy: false, toggleable: true, sortable: false },
 );
 
 const emit = defineEmits<{
   toggle: [view: TaskView];
+  select: [id: string];
   edit: [task: TaskView["task"]];
   delete: [task: TaskView["task"]];
+  "drag-start": [event: DragEvent];
+  "drag-end": [];
 }>();
 
 const { t } = useI18n();
@@ -37,6 +41,36 @@ const checkboxLabel = computed(() =>
     ? t(props.view.completed ? "task.markUndone" : "task.markDone")
     : (props.toggleLabel ?? t("task.onlyToday")),
 );
+
+function selectIfCtrl(event: MouseEvent): boolean {
+  if (!event.ctrlKey) return false;
+  emit("select", props.view.task.id);
+  return true;
+}
+
+function onCheckClick(event: MouseEvent): void {
+  if (selectIfCtrl(event)) return;
+  emit("toggle", props.view);
+}
+
+function onRowClick(event: MouseEvent): void {
+  const target = event.target as HTMLElement | null;
+  if (target?.closest("button, input, textarea, select, a, .drag-handle")) {
+    return;
+  }
+  if (window.getSelection()?.toString()) return;
+  if (selectIfCtrl(event)) return;
+  if (props.busy || !props.toggleable) return;
+  emit("toggle", props.view);
+}
+
+function onDragStart(event: DragEvent): void {
+  if (!props.sortable || props.busy) {
+    event.preventDefault();
+    return;
+  }
+  emit("drag-start", event);
+}
 </script>
 
 <template>
@@ -44,9 +78,32 @@ const checkboxLabel = computed(() =>
     class="task-row"
     :data-task-id="view.task.id"
     tabindex="-1"
-    :class="{ 'is-done': view.completed, 'has-tag': Boolean(tag), 'is-selected': selected }"
+    :class="{
+      'is-done': view.completed,
+      'has-tag': Boolean(tag),
+      'is-selected': selected,
+      'is-clickable': toggleable && !busy,
+    }"
     :style="tagStyle"
+    @click="onRowClick"
   >
+    <span
+      v-if="sortable"
+      class="drag-handle"
+      :class="{ 'is-disabled': busy }"
+      :draggable="!busy"
+      :title="t('today.reorder')"
+      aria-hidden="true"
+      @click.stop
+      @dragstart.stop="onDragStart"
+      @dragend.stop="emit('drag-end')"
+    >
+      <span class="drag-dots" aria-hidden="true">
+        <span v-for="dot in 6" :key="dot" />
+      </span>
+    </span>
+    <span v-else class="drag-spacer" aria-hidden="true" />
+
     <button
       type="button"
       role="checkbox"
@@ -56,7 +113,7 @@ const checkboxLabel = computed(() =>
       :aria-label="checkboxLabel"
       :disabled="busy || !toggleable"
       :title="checkboxLabel"
-      @click="emit('toggle', view)"
+      @click="onCheckClick"
     >
       <span class="check-mark" aria-hidden="true">
         <Icons name="check" :size="11" :stroke-width="2.6" />
@@ -130,7 +187,7 @@ const checkboxLabel = computed(() =>
 .task-row {
   display: flex;
   align-items: flex-start;
-  gap: 9px;
+  gap: 8px;
   min-height: 40px;
   padding: 7px 8px;
   border: 1px solid var(--border-subtle);
@@ -138,6 +195,10 @@ const checkboxLabel = computed(() =>
   background: var(--bg-card);
   transition: background-color 150ms var(--ease-fluent),
     border-color 150ms var(--ease-fluent);
+}
+
+.task-row.is-clickable {
+  cursor: pointer;
 }
 
 .task-row:hover {
@@ -180,6 +241,53 @@ const checkboxLabel = computed(() =>
   color: var(--accent-text);
   transition: background-color 140ms var(--ease-fluent),
     border-color 140ms var(--ease-fluent);
+}
+
+.drag-handle,
+.drag-spacer {
+  flex: 0 0 14px;
+  width: 14px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.drag-handle {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--text-tertiary);
+  opacity: 0.5;
+  cursor: grab;
+  transition: opacity 120ms var(--ease-fluent),
+    color 120ms var(--ease-fluent);
+}
+
+.drag-handle:hover {
+  color: var(--text-secondary);
+  opacity: 1;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.drag-handle.is-disabled {
+  opacity: 0.2;
+  cursor: default;
+}
+
+.drag-dots {
+  display: grid;
+  grid-template-columns: repeat(2, 2px);
+  gap: 2px;
+}
+
+.drag-dots > span {
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
 }
 
 .check:hover {
@@ -287,11 +395,13 @@ const checkboxLabel = computed(() =>
   flex: 0 0 auto;
   margin-top: -1px;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 120ms var(--ease-fluent);
 }
 
 .task-row:hover .row-actions,
 .task-row:focus-within .row-actions {
   opacity: 1;
+  pointer-events: auto;
 }
 </style>

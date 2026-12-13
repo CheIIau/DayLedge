@@ -50,26 +50,30 @@ function isSelected(id: string): boolean {
   return props.selectedIds?.includes(id) ?? false;
 }
 
-function onRowClick(event: MouseEvent, id: string): void {
-  const target = event.target as HTMLElement | null;
-  if (target?.closest("button, input, textarea, select, a")) return;
-  emit("select", id, event.ctrlKey);
-}
-
-function canSort(item: TaskView): boolean {
+function isSortable(item: TaskView): boolean {
   return (
     !props.future &&
-    !props.busy &&
     !item.completed &&
     !item.is_overdue &&
     !item.task.reminder_time
   );
 }
 
+function canSort(item: TaskView): boolean {
+  return !props.busy && isSortable(item);
+}
+
 function onDragStart(event: DragEvent, item: TaskView): void {
   if (!canSort(item)) {
     event.preventDefault();
     return;
+  }
+  const handle = event.currentTarget;
+  if (handle instanceof HTMLElement) {
+    const row = handle.closest(".task-row");
+    if (row && event.dataTransfer) {
+      event.dataTransfer.setDragImage(row, 16, 16);
+    }
   }
   draggingId.value = item.task.id;
   draggingPriority.value = item.task.priority;
@@ -184,17 +188,12 @@ async function submitQuickAdd(): Promise<void> {
           v-for="item in day.tasks"
           :key="item.task.id"
           class="task-drag"
-          :title="canSort(item) ? t('today.reorder') : undefined"
           :class="{
             'is-dragging': draggingId === item.task.id,
             'is-drag-over': dragOverId === item.task.id,
           }"
-          :draggable="canSort(item)"
-          @click="onRowClick($event, item.task.id)"
-          @dragstart="onDragStart($event, item)"
           @dragover="onDragOver($event, item)"
           @drop="onDrop($event, item)"
-          @dragend="onDragEnd"
         >
           <TaskRow
             :view="item"
@@ -203,9 +202,13 @@ async function submitQuickAdd(): Promise<void> {
             :selected="isSelected(item.task.id)"
             :toggleable="!future"
             :toggle-label="future ? t('task.futureOnly') : undefined"
+            :sortable="isSortable(item)"
             @toggle="emit('toggle', $event)"
+            @select="emit('select', $event, true)"
             @edit="emit('edit', $event)"
             @delete="emit('delete', $event)"
+            @drag-start="onDragStart($event, item)"
+            @drag-end="onDragEnd"
           />
         </div>
       </div>
@@ -293,10 +296,6 @@ async function submitQuickAdd(): Promise<void> {
 
 .task-drag {
   border-radius: var(--radius-card);
-}
-
-.task-drag[draggable="true"] {
-  cursor: grab;
 }
 
 .task-drag.is-dragging {

@@ -98,4 +98,10 @@ describe("CalendarView", () => {
       true,
     ]);
   });
+
+  it("toggles a task by clicking its row", async () => {
+    const wrapper = mountCalendar();
+    await wrapper.get(".task-row").trigger("click");
+    expect(wrapper.emitted("toggle")).toHaveLength(1);
+  });
 });

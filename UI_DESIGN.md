@@ -99,14 +99,15 @@ The accent trio is overridden at runtime when the user picks a custom accent in 
 
 ### 4.4 Task Row Anatomy
 - Height: auto, min `40px`, padding `8px 10px`, gap `10px`, `1px solid var(--border-subtle)`, `border-radius: 6px`.
-- Left: `18 × 18 px` custom checkbox with smooth checkmark draw animation (`140ms`).
+- Left: a `14px` drag gutter with a six-dot grip (2×3), then an `18 × 18 px` custom checkbox with a smooth checkmark draw animation (`140ms`). Only the grip starts drag-and-drop; the row itself is clickable.
+- Clicking the row (title, metadata, notes or tag chip) toggles completion when the occurrence is actionable. `Ctrl+click` selects the row instead; edit/delete buttons and the grip never toggle it.
 - Center:
   - Title (`13.5px`, weight `450`, line-height `1.3`). When completed: `text-decoration: line-through`, color `var(--text-tertiary)`.
   - Optional metadata row (`11.5px`, `var(--text-secondary)`): clock icon + `09:00`, recurrence icon + `Ежедн.` / `Пн, Ср`, or red `Просрочено` / `Overdue` pill.
 - Right (visible on row hover/focus-within to keep the widget visually clean): subtle `Edit` and `Delete` icon buttons.
 - Right-click opens a custom context menu (`Edit`, `Move to today/tomorrow` for one-off tasks, `Skip today` for recurring tasks, `Mark important/normal`, `Delete`); the native WebView2 menu is suppressed outside text inputs.
 - Ctrl-click toggles multi-selection; selected rows get an accent outline and a compact bottom action bar offers bulk complete/undo-complete/delete with a count. Bulk completion is disabled where the occurrence cannot be completed (Tomorrow/future dates and All task templates).
-- Active rows without a reminder can be dragged to reorder; completed, overdue, and reminder-timed rows keep their automatic order.
+- Active rows without a reminder show a six-dot grip and can be dragged by it to reorder. Completed, overdue, and reminder-timed rows keep their automatic order and show an empty drag gutter instead of a grip.
 - One tag per task: a compact icon+name chip plus a subtle row tint from the tag's palette color. Important tasks show a small flag before the title and sort above normal tasks within their group.
 
 ### 4.5 Quick-Add Input
