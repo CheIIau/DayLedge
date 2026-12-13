@@ -1,11 +1,9 @@
 <script setup lang="ts">
 import {
   computed,
-  nextTick,
   onBeforeUnmount,
   onMounted,
   ref,
-  toRaw,
   watch,
   watchEffect,
 } from "vue";
@@ -16,10 +14,8 @@ import {
   createTag,
   deleteTag,
   deleteTask,
-  getAllTasks,
   getDataFolder,
   getDay,
-  getMonth,
   getSnapshot,
   openDataFolder,
   reorderTasks,
@@ -29,27 +25,30 @@ import {
   setTaskSkipped,
   setWindowAnchor,
   toggleCompact,
-  updateSettings as updateSettingsCommand,
   updateTag,
   updateTask,
 } from "./api/commands";
 import type {
   AppSnapshot,
   DayView,
-  MonthView,
   Priority,
   ResolvedTheme,
   Settings,
-  SettingsPatch,
   TagPatch,
   Task,
-  TaskInput,
   TaskView,
   WindowAnchor,
 } from "./types/domain";
 import type { MainView } from "./types/ui";
-import { addDaysIso, parseIso, setLocale, toIso, useI18n } from "./i18n";
+import { addDaysIso, setLocale, useI18n } from "./i18n";
 import { accentForeground, accentHover } from "./utils/accent";
+import { errorMessage } from "./utils/errors";
+import { useAllTasks } from "./composables/useAllTasks";
+import { useCalendarState } from "./composables/useCalendarState";
+import { useContextMenu } from "./composables/useContextMenu";
+import { useSelection } from "./composables/useSelection";
+import { useSettingsManager } from "./composables/useSettingsManager";
+import { useTaskEditor } from "./composables/useTaskEditor";
 import TitleBar from "./components/TitleBar.vue";
 import NavTabs from "./components/NavTabs.vue";
 import TodayView from "./components/TodayView.vue";
@@ -59,6 +58,9 @@ import SettingsView from "./components/SettingsView.vue";
 import TaskEditorModal from "./components/TaskEditorModal.vue";
 import CompactPill from "./components/CompactPill.vue";
 import Icons from "./components/Icons.vue";
+import SelectionBar from "./components/SelectionBar.vue";
+import UndoToastStack from "./components/UndoToastStack.vue";
+import AppContextMenu from "./components/AppContextMenu.vue";
 
 const { t } = useI18n();
 
@@ -80,30 +82,15 @@ const error = ref<string | null>(null);
 const refreshError = ref<string | null>(null);
 const todayError = ref<string | null>(null);
 const tomorrowError = ref<string | null>(null);
-const calendarError = ref<string | null>(null);
-const allError = ref<string | null>(null);
 
-const calendarYear = ref(new Date().getFullYear());
-const calendarMonth = ref(new Date().getMonth() + 1);
 const selectedDate = ref("");
 const activeDay = ref<DayView | null>(null);
-const monthView = ref<MonthView | null>(null);
-const monthLoading = ref(false);
-const allTasks = ref<Task[]>([]);
-const allLoading = ref(false);
-
-const editorOpen = ref(false);
-const editorTask = ref<Task | null>(null);
-const editorDate = ref<string | undefined>(undefined);
-const editorInitialTitle = ref("");
-const editorQuickSource = ref<"today" | "tomorrow" | null>(null);
 const quickDraft = ref("");
 const tomorrowDraft = ref("");
 
 const pendingDeletes = ref<Array<{ task: Task; timer: number }>>([]);
 const hiddenTaskIds = new Set<string>();
 const skipToasts = ref<Array<{ task: Task; date: string; timer: number }>>([]);
-const selectedTaskIds = ref<string[]>([]);
 
 const settings = computed(() => snapshot.value?.settings ?? null);
 const tags = computed(() => snapshot.value?.tags ?? []);
@@ -119,94 +106,120 @@ const tomorrowDate = computed(() =>
   today.value ? addDaysIso(today.value, 1) : "",
 );
 
-type ContextMenuState = { task: Task; x: number; y: number };
-const contextMenu = ref<ContextMenuState | null>(null);
-const contextMenuEl = ref<HTMLElement | null>(null);
-let contextMenuTrigger: HTMLElement | null = null;
-const contextTask = computed(() => contextMenu.value?.task ?? null);
-const contextCanMoveToTomorrow = computed(() => {
-  const task = contextTask.value;
-  return (
-    view.value === "today" &&
-    task?.recurrence.type === "once" &&
-    Boolean(tomorrowDate.value) &&
-    task.recurrence.date !== tomorrowDate.value
-  );
+let unlisteners: UnlistenFn[] = [];
+let refreshRunning = false;
+let refreshPending = false;
+let dataEpoch = 0;
+let themeGeneration = 0;
+const pinBusy = ref(false);
+const collapseBusy = ref(false);
+
+const {
+  selectedTaskIds,
+  selectedCount,
+  selectedViews,
+  selectionCanComplete,
+  selectionAllCompleted,
+  clearSelection,
+  toggleTaskSelection,
+  removeFromSelection,
+} = useSelection({
+  view,
+  today,
+  selectedDate,
+  todayView,
+  tomorrowView,
+  activeDay,
 });
-const contextCanMoveToToday = computed(() => {
-  const task = contextTask.value;
-  return (
-    view.value === "tomorrow" &&
-    task?.recurrence.type === "once" &&
-    Boolean(today.value) &&
-    task.recurrence.date !== today.value
-  );
+
+const {
+  monthView,
+  monthLoading,
+  calendarError,
+  loadCalendar,
+  ensureCalendar,
+  changeMonth,
+  jumpToToday,
+  selectDate,
+  syncDate,
+} = useCalendarState({
+  today,
+  selectedDate,
+  activeDay,
+  filterDay: filterHiddenDay,
+  clearSelection,
 });
-const contextCompleted = computed(() => {
-  const task = contextTask.value;
-  if (!task) return false;
-  if (view.value === "today") {
-    return (
-      todayView.value?.tasks.find((item) => item.task.id === task.id)?.completed ??
-      false
-    );
-  }
-  if (view.value === "tomorrow") {
-    return (
-      tomorrowView.value?.tasks.find((item) => item.task.id === task.id)
-        ?.completed ?? false
-    );
-  }
-  if (view.value === "calendar") {
-    if (activeDay.value?.date !== selectedDate.value) return false;
-    return (
-      activeDay.value?.tasks.find((item) => item.task.id === task.id)?.completed ??
-      false
-    );
-  }
-  return false;
+
+const { allTasks, allLoading, allError, loadAllTasks } = useAllTasks(hiddenTaskIds);
+
+const { settingsBusy, queueSettingsPatch, refreshOptimisticSettings } =
+  useSettingsManager({
+    snapshot,
+    confirmedSettings,
+    theme,
+    backdropActive,
+    warnings,
+    error,
+    refreshError,
+    today,
+    selectedDate,
+    view,
+    todayView,
+    tomorrowView,
+    applySnapshot,
+    syncDate,
+    filterDay: filterHiddenDay,
+    loadCalendar,
+    loadAllTasks,
+    markDataChanged: () => {
+      dataEpoch += 1;
+    },
+  });
+
+const {
+  editorOpen,
+  editorTask,
+  editorDate,
+  editorInitialTitle,
+  editorError,
+  openNewTask,
+  openEditTask,
+  closeEditor,
+  saveEditor,
+} = useTaskEditor({
+  busy,
+  today,
+  error,
+  markDataChanged: () => {
+    dataEpoch += 1;
+  },
+  refreshVisible,
+  clearSelection,
+  clearQuickDraft: (source) => {
+    if (source === "today") quickDraft.value = "";
+    else tomorrowDraft.value = "";
+  },
 });
-const contextCanSkipToday = computed(
-  () =>
-    view.value === "today" &&
-    contextTask.value?.recurrence.type !== "once" &&
-    Boolean(contextTask.value) &&
-    !contextCompleted.value,
-);
-const contextCanTogglePriority = computed(
-  () => Boolean(contextTask.value) && !contextCompleted.value,
-);
-const editorError = computed(() => (editorOpen.value ? error.value : null));
-const selectedIdSet = computed(() => new Set(selectedTaskIds.value));
-const selectedCount = computed(() => selectedTaskIds.value.length);
-const selectionDay = computed<DayView | null>(() => {
-  if (view.value === "today") return todayView.value;
-  if (view.value === "tomorrow") return tomorrowView.value;
-  if (
-    view.value === "calendar" &&
-    activeDay.value &&
-    activeDay.value.date === selectedDate.value
-  ) {
-    return activeDay.value;
-  }
-  return null;
+
+const {
+  contextMenu,
+  contextCanMoveToTomorrow,
+  contextCanMoveToToday,
+  contextCanSkipToday,
+  contextCanTogglePriority,
+  openForActiveRow,
+  onContextMenu,
+  close: closeContextMenu,
+} = useContextMenu({
+  view,
+  today,
+  tomorrowDate,
+  selectedDate,
+  todayView,
+  tomorrowView,
+  activeDay,
+  findTaskById,
 });
-const selectedViews = computed(() =>
-  (selectionDay.value?.tasks ?? []).filter((item) =>
-    selectedIdSet.value.has(item.task.id),
-  ),
-);
-const selectionCanComplete = computed(
-  () =>
-    selectedViews.value.length > 0 &&
-    (view.value === "today" ||
-      (view.value === "calendar" && selectedDate.value <= today.value)),
-);
-const selectionAllCompleted = computed(
-  () =>
-    selectedViews.value.length > 0 &&
-    selectedViews.value.every((item) => item.completed),
-);
 const activeViewError = computed(() => {
   if (view.value === "tomorrow") return tomorrowError.value;
   if (view.value === "calendar") return calendarError.value;
@@ -216,25 +229,6 @@ const activeViewError = computed(() => {
 const bannerError = computed(
   () => error.value ?? refreshError.value ?? activeViewError.value,
 );
-
-let unlisteners: UnlistenFn[] = [];
-let refreshRunning = false;
-let refreshPending = false;
-let dataEpoch = 0;
-let calendarSeq = 0;
-let allSeq = 0;
-let themeGeneration = 0;
-const pendingPatches = ref<SettingsPatch[]>([]);
-const settingsBusy = computed(() => pendingPatches.value.length > 0);
-const pinBusy = ref(false);
-const collapseBusy = ref(false);
-let settingsQueue: Promise<void> = Promise.resolve();
-
-function errorMessage(value: unknown, fallback: string): string {
-  if (typeof value === "string" && value.trim()) return value;
-  if (value instanceof Error && value.message) return value.message;
-  return fallback;
-}
 
 function filterHiddenDay(day: DayView | null): DayView | null {
   if (!day || hiddenTaskIds.size === 0) return day;
@@ -295,8 +289,7 @@ watch(compact, (isCompact) => {
   if (isCompact) {
     editorOpen.value = false;
     settingsOpen.value = false;
-    contextMenu.value = null;
-    contextMenuTrigger = null;
+    closeContextMenu();
     clearSelection();
     error.value = null;
     refreshError.value = null;
@@ -304,8 +297,7 @@ watch(compact, (isCompact) => {
 });
 
 watch(view, (next) => {
-  contextMenu.value = null;
-  contextMenuTrigger = null;
+  closeContextMenu();
   clearSelection();
   if (loading.value || !today.value) return;
   if (next === "calendar") {
@@ -326,7 +318,7 @@ async function bootstrap(): Promise<void> {
   try {
     const snap = await getSnapshot();
     applySnapshot(snap, { forceSettings: true });
-    selectedDate.value = snap.today;
+    syncDate(snap.today);
     try {
       todayView.value = filterHiddenDay(await getDay(snap.today));
     } catch (value) {
@@ -402,100 +394,6 @@ async function refreshVisible(): Promise<void> {
   }
 }
 
-async function loadCalendar(showLoading = true): Promise<void> {
-  if (!today.value) {
-    calendarError.value = t("error.load");
-    return;
-  }
-  if (!selectedDate.value) selectedDate.value = today.value;
-  const token = ++calendarSeq;
-  if (showLoading) monthLoading.value = true;
-  try {
-    const [month, selected] = await Promise.all([
-      getMonth(calendarYear.value, calendarMonth.value),
-      getDay(selectedDate.value),
-    ]);
-    if (token !== calendarSeq) return;
-    monthView.value = month;
-    activeDay.value = filterHiddenDay(selected);
-    calendarError.value = null;
-  } catch (value) {
-    if (token === calendarSeq) {
-      calendarError.value = errorMessage(value, t("error.load"));
-    }
-  } finally {
-    if (token === calendarSeq) monthLoading.value = false;
-  }
-}
-
-async function ensureCalendar(): Promise<void> {
-  if (!today.value) {
-    calendarError.value = t("error.load");
-    return;
-  }
-  const base = selectedDate.value || today.value;
-  const date = parseIso(base);
-  calendarYear.value = date.getFullYear();
-  calendarMonth.value = date.getMonth() + 1;
-  selectedDate.value = base;
-  await loadCalendar();
-}
-
-async function loadAllTasks(showLoading = true): Promise<void> {
-  const token = ++allSeq;
-  if (showLoading) allLoading.value = true;
-  try {
-    const tasks = await getAllTasks();
-    if (token !== allSeq) return;
-    allTasks.value = hiddenTaskIds.size
-      ? tasks.filter((task) => !hiddenTaskIds.has(task.id))
-      : tasks;
-    allError.value = null;
-  } catch (value) {
-    if (token === allSeq) {
-      allError.value = errorMessage(value, t("error.load"));
-    }
-  } finally {
-    if (token === allSeq) allLoading.value = false;
-  }
-}
-
-function changeMonth(delta: number): void {
-  if (!today.value) return;
-  clearSelection();
-  const next = new Date(calendarYear.value, calendarMonth.value - 1 + delta, 1);
-  calendarYear.value = next.getFullYear();
-  calendarMonth.value = next.getMonth() + 1;
-  const prefix = `${calendarYear.value}-${String(calendarMonth.value).padStart(2, "0")}`;
-  selectedDate.value = today.value.startsWith(prefix) ? today.value : toIso(next);
-  void loadCalendar();
-}
-
-function jumpToToday(): void {
-  if (!today.value) return;
-  clearSelection();
-  const date = parseIso(today.value);
-  calendarYear.value = date.getFullYear();
-  calendarMonth.value = date.getMonth() + 1;
-  selectedDate.value = today.value;
-  void loadCalendar();
-}
-
-function selectDate(iso: string): void {
-  if (!iso) return;
-  clearSelection();
-  selectedDate.value = iso;
-  const date = parseIso(iso);
-  if (
-    date.getFullYear() !== calendarYear.value ||
-    date.getMonth() + 1 !== calendarMonth.value
-  ) {
-    calendarYear.value = date.getFullYear();
-    calendarMonth.value = date.getMonth() + 1;
-  }
-  void loadCalendar(true);
-}
-
 type QuickDraftSource = "today" | "tomorrow";
 
 async function quickAdd(
@@ -564,18 +462,6 @@ async function toggleTask(item: TaskView): Promise<void> {
   } finally {
     busy.value = false;
   }
-}
-
-function clearSelection(): void {
-  if (selectedTaskIds.value.length > 0) selectedTaskIds.value = [];
-}
-
-function toggleTaskSelection(id: string, ctrlKey: boolean): void {
-  if (!ctrlKey) return;
-  const next = new Set(selectedTaskIds.value);
-  if (next.has(id)) next.delete(id);
-  else next.add(id);
-  selectedTaskIds.value = [...next];
 }
 
 async function completeSelectedTasks(): Promise<void> {
@@ -670,7 +556,7 @@ function removeTask(task: Task): void {
   editorOpen.value = false;
   error.value = null;
   dataEpoch += 1;
-  selectedTaskIds.value = selectedTaskIds.value.filter((id) => id !== task.id);
+  removeFromSelection(task.id);
   skipToasts.value = skipToasts.value.filter(
     (item) => item.task.id !== task.id,
   );
@@ -682,100 +568,12 @@ function removeTask(task: Task): void {
   removeTaskLocally(task.id);
 }
 
-function openNewTask(
-  date?: string,
-  title?: string,
-  source: "today" | "tomorrow" | null = null,
-): void {
-  editorTask.value = null;
-  editorDate.value = date ?? today.value;
-  editorInitialTitle.value = title?.trim() ?? "";
-  editorQuickSource.value = source;
-  editorOpen.value = true;
-  error.value = null;
-}
-
-function openEditTask(task: Task): void {
-  editorTask.value = task;
-  editorDate.value = undefined;
-  editorInitialTitle.value = "";
-  editorQuickSource.value = null;
-  editorOpen.value = true;
-  error.value = null;
-  clearSelection();
-}
-
 function findTaskById(id: string): Task | null {
   const fromDay =
     todayView.value?.tasks.find((item) => item.task.id === id)?.task ??
     tomorrowView.value?.tasks.find((item) => item.task.id === id)?.task ??
     activeDay.value?.tasks.find((item) => item.task.id === id)?.task;
   return fromDay ?? allTasks.value.find((task) => task.id === id) ?? null;
-}
-
-function openContextMenuForTask(
-  taskId: string,
-  x: number,
-  y: number,
-  trigger?: HTMLElement | null,
-): void {
-  const task = findTaskById(taskId);
-  if (!task) return;
-  contextMenuTrigger = trigger ?? null;
-  const width = 196;
-  const height = 200;
-  contextMenu.value = {
-    task,
-    x: Math.max(8, Math.min(x, window.innerWidth - width)),
-    y: Math.max(8, Math.min(y, window.innerHeight - height)),
-  };
-  void nextTick(() => {
-    contextMenuEl.value
-      ?.querySelector<HTMLButtonElement>(".context-item:not(:disabled)")
-      ?.focus();
-  });
-}
-
-function onContextMenu(event: MouseEvent): void {
-  const target = event.target as HTMLElement | null;
-  if (target?.closest("input, textarea, [contenteditable='true']")) return;
-  event.preventDefault();
-  contextMenu.value = null;
-  const row = target?.closest<HTMLElement>("[data-task-id]");
-  if (row?.dataset.taskId) {
-    openContextMenuForTask(row.dataset.taskId, event.clientX, event.clientY, row);
-  }
-}
-
-function closeContextMenu(): void {
-  contextMenu.value = null;
-  if (contextMenuTrigger?.isConnected) contextMenuTrigger.focus();
-  contextMenuTrigger = null;
-}
-
-function onContextMenuKeydown(event: KeyboardEvent): void {
-  const items = Array.from(
-    contextMenuEl.value?.querySelectorAll<HTMLButtonElement>(
-      ".context-item:not(:disabled)",
-    ) ?? [],
-  );
-  if (items.length === 0) return;
-  const current = items.indexOf(document.activeElement as HTMLButtonElement);
-  if (event.key === "ArrowDown") {
-    event.preventDefault();
-    items[(current + 1) % items.length].focus();
-  } else if (event.key === "ArrowUp") {
-    event.preventDefault();
-    const next =
-      current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
-    items[next].focus();
-  } else if (event.key === "Home") {
-    event.preventDefault();
-    items[0].focus();
-  } else if (event.key === "End") {
-    event.preventDefault();
-    items[items.length - 1].focus();
-  }
 }
 
 function editContextTask(): void {
@@ -866,7 +664,7 @@ async function skipTask(task: Task): Promise<void> {
   try {
     const updated = await setTaskSkipped(task.id, date, true);
     todayView.value = filterHiddenDay(updated);
-    selectedTaskIds.value = selectedTaskIds.value.filter((id) => id !== task.id);
+    removeFromSelection(task.id);
     const timer = window.setTimeout(() => {
       skipToasts.value = skipToasts.value.filter(
         (item) => item.task.id !== task.id,
@@ -949,143 +747,6 @@ async function removeTag(id: string): Promise<void> {
   }
 }
 
-function closeEditor(): void {
-  if (busy.value) return;
-  editorOpen.value = false;
-  editorInitialTitle.value = "";
-  editorQuickSource.value = null;
-  error.value = null;
-}
-
-async function saveEditor(input: TaskInput): Promise<void> {
-  if (busy.value) return;
-  busy.value = true;
-  error.value = null;
-  dataEpoch += 1;
-  try {
-    if (editorTask.value) {
-      const payload: Task = {
-        ...editorTask.value,
-        title: input.title,
-        notes: input.notes,
-        recurrence: input.recurrence,
-        start_date: input.start_date ?? editorTask.value.start_date,
-        reminder_time: input.reminder_time,
-        tag_id: input.tag_id,
-        priority: input.priority,
-      };
-      await updateTask(payload);
-    } else {
-      await createTask(input);
-      if (editorQuickSource.value === "today") quickDraft.value = "";
-      else if (editorQuickSource.value === "tomorrow") tomorrowDraft.value = "";
-    }
-    editorOpen.value = false;
-    editorInitialTitle.value = "";
-    editorQuickSource.value = null;
-    await refreshVisible();
-  } catch (value) {
-    error.value = errorMessage(value, t("error.save"));
-  } finally {
-    busy.value = false;
-  }
-}
-
-function mergePatches(base: Settings, patches: SettingsPatch[]): Settings {
-  let merged = { ...base };
-  for (const patch of patches) {
-    merged = { ...merged, ...patch };
-  }
-  return merged;
-}
-
-function refreshOptimisticSettings(): void {
-  if (!confirmedSettings.value) return;
-  const merged = mergePatches(confirmedSettings.value, pendingPatches.value);
-  if (snapshot.value) snapshot.value.settings = merged;
-  setLocale(merged.language);
-}
-
-function removePendingPatch(patch: SettingsPatch): void {
-  const raw = toRaw(patch);
-  pendingPatches.value = pendingPatches.value.filter(
-    (item) => toRaw(item) !== raw,
-  );
-}
-
-async function reloadAfterFailedSettingsPatch(): Promise<void> {
-  try {
-    const snap = await getSnapshot();
-    applySnapshot(snap, { forceSettings: true });
-    refreshOptimisticSettings();
-    todayView.value = filterHiddenDay(await getDay(snap.today));
-    tomorrowView.value = filterHiddenDay(await getDay(addDaysIso(snap.today, 1)));
-    if (view.value === "calendar") await loadCalendar();
-    else if (view.value === "all") await loadAllTasks(false);
-  } catch (value) {
-    refreshError.value = errorMessage(value, t("error.load"));
-    if (confirmedSettings.value && snapshot.value) {
-      snapshot.value.settings = mergePatches(
-        confirmedSettings.value,
-        pendingPatches.value,
-      );
-      setLocale(snapshot.value.settings.language);
-    }
-  }
-}
-
-function queueSettingsPatch(patch: SettingsPatch): void {
-  pendingPatches.value.push(patch);
-  dataEpoch += 1;
-  refreshOptimisticSettings();
-
-  settingsQueue = settingsQueue
-    .then(async () => {
-      const previousDayStart = confirmedSettings.value?.day_start_hour;
-      const previousToday = today.value;
-      try {
-        const result = await updateSettingsCommand(patch);
-        confirmedSettings.value = result.settings;
-        removePendingPatch(patch);
-        refreshOptimisticSettings();
-        theme.value = result.theme;
-        backdropActive.value = result.backdrop_active;
-        if (result.warnings.length > 0) {
-          warnings.value = [...new Set([...warnings.value, ...result.warnings])];
-        }
-        if (result.settings.day_start_hour !== previousDayStart) {
-          try {
-            const snap = await getSnapshot();
-            applySnapshot(snap, { forceSettings: true });
-            refreshOptimisticSettings();
-            if (selectedDate.value === previousToday) {
-              selectedDate.value = snap.today;
-              const date = parseIso(snap.today);
-              calendarYear.value = date.getFullYear();
-              calendarMonth.value = date.getMonth() + 1;
-            }
-            todayView.value = filterHiddenDay(await getDay(snap.today));
-            tomorrowView.value = filterHiddenDay(await getDay(addDaysIso(snap.today, 1)));
-            if (view.value === "calendar") await loadCalendar();
-            else if (view.value === "all") await loadAllTasks(false);
-          } catch (value) {
-            refreshError.value = errorMessage(value, t("error.load"));
-          }
-        }
-      } catch (value) {
-        error.value = errorMessage(value, t("error.save"));
-        removePendingPatch(patch);
-        await reloadAfterFailedSettingsPatch();
-      }
-    })
-    .catch(() => {
-      /* keep the settings queue alive */
-    })
-    .finally(() => {
-      removePendingPatch(patch);
-    });
-}
-
 function retryActiveView(): void {
   error.value = null;
   if (!snapshot.value) {
@@ -1104,8 +765,7 @@ function retryActiveView(): void {
 function toggleSettings(): void {
   settingsOpen.value = !settingsOpen.value;
   editorOpen.value = false;
-  contextMenu.value = null;
-  contextMenuTrigger = null;
+  closeContextMenu();
   clearSelection();
   error.value = null;
 }
@@ -1176,18 +836,7 @@ async function openFolder(): Promise<void> {
 
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) {
-    const active = document.activeElement as HTMLElement | null;
-    const row = active?.closest<HTMLElement>("[data-task-id]");
-    if (row?.dataset.taskId) {
-      event.preventDefault();
-      const rect = row.getBoundingClientRect();
-      openContextMenuForTask(
-        row.dataset.taskId,
-        rect.left + 8,
-        rect.top + 8,
-        active ?? row,
-      );
-    }
+    openForActiveRow(event);
     return;
   }
   if (event.key !== "Escape") return;
@@ -1221,10 +870,7 @@ async function subscribe(): Promise<void> {
         const previousToday = today.value;
         today.value = event.payload;
         if (!selectedDate.value || selectedDate.value === previousToday) {
-          selectedDate.value = event.payload;
-          const date = parseIso(event.payload);
-          calendarYear.value = date.getFullYear();
-          calendarMonth.value = date.getMonth() + 1;
+          syncDate(event.payload);
         }
         void refreshVisible();
       }),
@@ -1447,42 +1093,16 @@ onBeforeUnmount(() => {
         </template>
       </main>
 
-      <div
+      <SelectionBar
         v-if="selectedCount > 0"
-        class="selection-bar"
-        role="toolbar"
-        :aria-label="t('selection.count', { count: selectedCount })"
-      >
-        <span class="selection-count">{{
-          t("selection.count", { count: selectedCount })
-        }}</span>
-        <button
-          v-if="selectionCanComplete"
-          type="button"
-          class="selection-action primary"
-          :disabled="busy"
-          @click="completeSelectedTasks"
-        >
-          {{ selectionAllCompleted ? t("selection.markUndone") : t("selection.markDone") }}
-        </button>
-        <button
-          type="button"
-          class="selection-action danger"
-          :disabled="busy"
-          @click="deleteSelectedTasks"
-        >
-          {{ t("selection.delete") }}
-        </button>
-        <button
-          type="button"
-          class="icon-btn small"
-          :aria-label="t('selection.clear')"
-          :title="t('selection.clear')"
-          @click="clearSelection"
-        >
-          <Icons name="close" :size="11" />
-        </button>
-      </div>
+        :count="selectedCount"
+        :can-complete="selectionCanComplete"
+        :all-completed="selectionAllCompleted"
+        :busy="busy"
+        @complete="completeSelectedTasks"
+        @delete="deleteSelectedTasks"
+        @clear="clearSelection"
+      />
     </template>
 
     <TaskEditorModal
@@ -1499,117 +1119,29 @@ onBeforeUnmount(() => {
       @delete="removeTask"
     />
 
-    <div v-if="skipToasts.length > 0 || pendingDeletes.length > 0" class="toast-stack">
-      <div
-        v-for="entry in skipToasts"
-        :key="`skip-${entry.task.id}`"
-        class="undo-toast"
-        role="status"
-        aria-live="polite"
-      >
-        <span class="toast-text">{{ t("toast.skippedTask", { title: entry.task.title }) }}</span>
-        <button type="button" class="undo-action" @click="undoSkip(entry.task.id)">
-          {{ t("common.undo") }}
-        </button>
-      </div>
-      <div
-        v-for="entry in pendingDeletes"
-        :key="`delete-${entry.task.id}`"
-        class="undo-toast"
-        role="status"
-        aria-live="polite"
-      >
-        <span class="toast-text">{{ t("toast.deletedTask", { title: entry.task.title }) }}</span>
-        <button type="button" class="undo-action" @click="undoDelete(entry.task.id)">
-          {{ t("common.undo") }}
-        </button>
-      </div>
-    </div>
+    <UndoToastStack
+      :skip-toasts="skipToasts"
+      :pending-deletes="pendingDeletes"
+      @undo-skip="undoSkip"
+      @undo-delete="undoDelete"
+    />
 
-    <div
+    <AppContextMenu
       v-if="contextMenu"
-      class="context-backdrop"
-      @click="closeContextMenu"
-      @contextmenu.prevent="closeContextMenu"
-    ></div>
-    <div
-      v-if="contextMenu"
-      ref="contextMenuEl"
-      class="context-menu"
-      role="menu"
-      :style="{ left: `${contextMenu.x}px`, top: `${contextMenu.y}px` }"
-      @keydown="onContextMenuKeydown"
-    >
-      <button
-        type="button"
-        role="menuitem"
-        class="context-item"
-        :disabled="busy"
-        @click="editContextTask"
-      >
-        <Icons name="edit" :size="13" />
-        {{ t("task.edit") }}
-      </button>
-      <button
-        v-if="contextCanMoveToTomorrow"
-        type="button"
-        role="menuitem"
-        class="context-item"
-        :disabled="busy"
-        @click="moveContextTask('tomorrow')"
-      >
-        <Icons name="chevronRight" :size="13" />
-        {{ t("context.moveTomorrow") }}
-      </button>
-      <button
-        v-if="contextCanMoveToToday"
-        type="button"
-        role="menuitem"
-        class="context-item"
-        :disabled="busy"
-        @click="moveContextTask('today')"
-      >
-        <Icons name="arrowLeft" :size="13" />
-        {{ t("context.moveToday") }}
-      </button>
-      <button
-        v-if="contextCanSkipToday"
-        type="button"
-        role="menuitem"
-        class="context-item"
-        :disabled="busy"
-        @click="skipContextTask"
-      >
-        <Icons name="skip" :size="13" />
-        {{ t("context.skipToday") }}
-      </button>
-      <button
-        v-if="contextCanTogglePriority"
-        type="button"
-        role="menuitem"
-        class="context-item"
-        :disabled="busy"
-        @click="toggleContextPriority"
-      >
-        <Icons name="flag" :size="13" />
-        {{
-          contextTask?.priority === "important"
-            ? t("context.markNormal")
-            : t("context.markImportant")
-        }}
-      </button>
-      <div class="context-sep"></div>
-      <button
-        type="button"
-        role="menuitem"
-        class="context-item is-danger"
-        :disabled="busy"
-        @click="deleteContextTask"
-      >
-        <Icons name="trash" :size="13" />
-        {{ t("task.delete") }}
-      </button>
-    </div>
+      :menu="contextMenu"
+      :busy="busy"
+      :can-move-to-tomorrow="contextCanMoveToTomorrow"
+      :can-move-to-today="contextCanMoveToToday"
+      :can-skip-today="contextCanSkipToday"
+      :can-toggle-priority="contextCanTogglePriority"
+      @close="closeContextMenu"
+      @edit="editContextTask"
+      @move-today="moveContextTask('today')"
+      @move-tomorrow="moveContextTask('tomorrow')"
+      @skip="skipContextTask"
+      @toggle-priority="toggleContextPriority"
+      @delete="deleteContextTask"
+    />
   </div>
 </template>
 
@@ -1667,195 +1199,5 @@ onBeforeUnmount(() => {
   padding: 0 6px;
   font-size: 10.5px;
   flex: 0 0 auto;
-}
-
-.toast-stack {
-  position: fixed;
-  left: 50%;
-  bottom: 14px;
-  z-index: 30;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  max-width: calc(100vw - 28px);
-  transform: translateX(-50%);
-}
-
-.selection-bar {
-  position: fixed;
-  left: 50%;
-  bottom: 12px;
-  z-index: 25;
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  max-width: calc(100vw - 20px);
-  padding: 5px 5px 5px 9px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
-  background: var(--bg-elevated);
-  box-shadow: 0 10px 26px rgb(0 0 0 / 34%);
-  transform: translateX(-50%);
-}
-
-.selection-count {
-  min-width: 0;
-  padding-right: 3px;
-  color: var(--text-secondary);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-.selection-action {
-  min-height: 25px;
-  padding: 0 7px;
-  border-radius: calc(var(--radius-control) - 1px);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  font-size: 10.5px;
-  font-weight: 500;
-  white-space: nowrap;
-}
-
-.selection-action:hover {
-  background: var(--bg-card-hover);
-}
-
-.selection-action.primary {
-  background: var(--accent);
-  color: var(--accent-text);
-}
-
-.selection-action.primary:hover {
-  background: var(--accent-hover);
-}
-
-.selection-action.danger {
-  color: var(--danger);
-}
-
-.selection-action.danger:hover {
-  background: var(--danger-bg);
-}
-
-.undo-toast {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  max-width: 100%;
-  padding: 8px 10px 8px 12px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
-  background: var(--bg-card);
-  color: var(--text-primary);
-  box-shadow: 0 8px 24px rgb(0 0 0 / 28%);
-  font-size: 12px;
-  animation: undo-toast-in 150ms var(--ease-fluent);
-}
-
-.undo-action {
-  min-height: 24px;
-  padding: 0 8px;
-  border-radius: var(--radius-control);
-  color: var(--accent);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.toast-text {
-  min-width: 0;
-  max-width: 230px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.undo-action:hover {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.context-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 89;
-}
-
-.context-menu {
-  position: fixed;
-  z-index: 90;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  width: 188px;
-  padding: 4px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-control);
-  background: var(--bg-card);
-  box-shadow: 0 10px 28px rgb(0 0 0 / 32%);
-  animation: context-in 120ms var(--ease-fluent);
-}
-
-.context-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 28px;
-  padding: 0 8px;
-  border-radius: calc(var(--radius-control) - 1px);
-  color: var(--text-primary);
-  font-size: 12px;
-  text-align: left;
-}
-
-.context-item:hover {
-  background: var(--bg-card-hover);
-}
-
-.context-item:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: -1px;
-  background: var(--bg-card-hover);
-}
-
-.context-item:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.context-item:disabled:hover {
-  background: transparent;
-}
-
-.context-item.is-danger {
-  color: var(--danger);
-}
-
-.context-sep {
-  height: 1px;
-  margin: 3px 4px;
-  background: var(--border-subtle);
-}
-
-@keyframes context-in {
-  from {
-    opacity: 0;
-    transform: translateY(-2px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) scale(1);
-  }
-}
-
-@keyframes undo-toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(6px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
 }
 </style>
