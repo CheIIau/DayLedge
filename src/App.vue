@@ -110,6 +110,7 @@ let unlisteners: UnlistenFn[] = [];
 let refreshRunning = false;
 let refreshPending = false;
 let dataEpoch = 0;
+let settingsGeneration = 0;
 let themeGeneration = 0;
 const pinBusy = ref(false);
 const collapseBusy = ref(false);
@@ -174,6 +175,9 @@ const { settingsBusy, queueSettingsPatch, refreshOptimisticSettings } =
     markDataChanged: () => {
       dataEpoch += 1;
     },
+    markSettingsChanged: () => {
+      settingsGeneration += 1;
+    },
   });
 
 const {
@@ -210,6 +214,7 @@ const {
   openForActiveRow,
   onContextMenu,
   close: closeContextMenu,
+  dismiss: dismissContextMenu,
 } = useContextMenu({
   view,
   today,
@@ -244,10 +249,20 @@ function filterHiddenDay(day: DayView | null): DayView | null {
 
 function applySnapshot(
   snap: AppSnapshot,
-  options: { forceSettings?: boolean; themeGeneration?: number } = {},
+  options: {
+    forceSettings?: boolean;
+    themeGeneration?: number;
+    settingsGeneration?: number;
+  } = {},
 ): void {
-  const keepOptimistic = settingsBusy.value && !options.forceSettings && snapshot.value;
-  if (keepOptimistic && snapshot.value) {
+  const freshSettings =
+    options.settingsGeneration === undefined ||
+    options.settingsGeneration === settingsGeneration;
+  const keepOptimistic =
+    freshSettings && settingsBusy.value && !options.forceSettings && snapshot.value;
+  if (!freshSettings && snapshot.value) {
+    snapshot.value = { ...snap, settings: snapshot.value.settings };
+  } else if (keepOptimistic && snapshot.value) {
     snapshot.value = { ...snap, settings: snapshot.value.settings };
   } else {
     snapshot.value = snap;
@@ -260,7 +275,7 @@ function applySnapshot(
   }
   backdropActive.value = snap.backdrop_active;
   warnings.value = snap.warnings;
-  if (!settingsBusy.value || options.forceSettings) {
+  if (freshSettings && (!settingsBusy.value || options.forceSettings)) {
     const language = snapshot.value?.settings.language ?? snap.settings.language;
     setLocale(language);
   }
@@ -289,7 +304,7 @@ watch(compact, (isCompact) => {
   if (isCompact) {
     editorOpen.value = false;
     settingsOpen.value = false;
-    closeContextMenu();
+    dismissContextMenu();
     clearSelection();
     error.value = null;
     refreshError.value = null;
@@ -297,7 +312,7 @@ watch(compact, (isCompact) => {
 });
 
 watch(view, (next) => {
-  closeContextMenu();
+  dismissContextMenu();
   clearSelection();
   if (loading.value || !today.value) return;
   if (next === "calendar") {
@@ -350,13 +365,17 @@ async function refreshVisible(): Promise<void> {
   refreshRunning = true;
   const epoch = dataEpoch;
   const themeGen = themeGeneration;
+  const settingsGen = settingsGeneration;
   try {
     const snap = await getSnapshot();
     if (epoch !== dataEpoch) {
       refreshPending = true;
       return;
     }
-    applySnapshot(snap, { themeGeneration: themeGen });
+    applySnapshot(snap, {
+      themeGeneration: themeGen,
+      settingsGeneration: settingsGen,
+    });
 
     const day = await getDay(snap.today);
     if (epoch !== dataEpoch) {
@@ -557,6 +576,9 @@ function removeTask(task: Task): void {
   error.value = null;
   dataEpoch += 1;
   removeFromSelection(task.id);
+  for (const item of skipToasts.value) {
+    if (item.task.id === task.id) clearTimeout(item.timer);
+  }
   skipToasts.value = skipToasts.value.filter(
     (item) => item.task.id !== task.id,
   );
@@ -664,6 +686,9 @@ async function skipTask(task: Task): Promise<void> {
   try {
     const updated = await setTaskSkipped(task.id, date, true);
     todayView.value = filterHiddenDay(updated);
+    if (view.value === "calendar" && selectedDate.value === date) {
+      activeDay.value = filterHiddenDay(updated);
+    }
     removeFromSelection(task.id);
     const timer = window.setTimeout(() => {
       skipToasts.value = skipToasts.value.filter(
@@ -699,7 +724,13 @@ async function undoSkip(id: string): Promise<void> {
     const updated = await setTaskSkipped(toast.task.id, toast.date, false);
     if (toast.date === today.value) {
       todayView.value = filterHiddenDay(updated);
-    } else {
+    }
+    const calendarShowsDate =
+      view.value === "calendar" && selectedDate.value === toast.date;
+    if (calendarShowsDate) {
+      activeDay.value = filterHiddenDay(updated);
+    }
+    if (toast.date !== today.value && !calendarShowsDate) {
       await refreshVisible();
     }
   } catch (value) {
@@ -765,7 +796,7 @@ function retryActiveView(): void {
 function toggleSettings(): void {
   settingsOpen.value = !settingsOpen.value;
   editorOpen.value = false;
-  closeContextMenu();
+  dismissContextMenu();
   clearSelection();
   error.value = null;
 }
@@ -781,6 +812,7 @@ async function hideWindow(): Promise<void> {
 async function togglePin(): Promise<void> {
   if (pinBusy.value) return;
   pinBusy.value = true;
+  settingsGeneration += 1;
   const next = !pinned.value;
   dataEpoch += 1;
   try {
@@ -803,6 +835,7 @@ async function togglePin(): Promise<void> {
 async function toggleCollapsed(): Promise<void> {
   if (collapseBusy.value) return;
   collapseBusy.value = true;
+  settingsGeneration += 1;
   dataEpoch += 1;
   try {
     const compactNow = await toggleCompact();
@@ -970,6 +1003,7 @@ onBeforeUnmount(() => {
             :warnings="warnings"
             :data-folder="dataFolder"
             :tags="tags"
+            :resolved-theme="theme"
             @back="settingsOpen = false"
             @patch="queueSettingsPatch"
             @open-folder="openFolder"
@@ -1122,6 +1156,7 @@ onBeforeUnmount(() => {
     <UndoToastStack
       :skip-toasts="skipToasts"
       :pending-deletes="pendingDeletes"
+      :raised="selectedCount > 0"
       @undo-skip="undoSkip"
       @undo-delete="undoDelete"
     />

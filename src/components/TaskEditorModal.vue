@@ -150,6 +150,7 @@ function submit(): void {
   if (
     recurrenceType.value === "every_n_days" &&
     (!Number.isFinite(intervalDays.value) ||
+      !Number.isInteger(intervalDays.value) ||
       intervalDays.value < 1 ||
       intervalDays.value > 3650)
   ) {

@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref } from "vue";
+import { nextTick, onMounted, ref, watch } from "vue";
 import type { ContextMenuState } from "../types/ui";
 import { useI18n } from "../i18n";
 import Icons from "./Icons.vue";
 
-defineProps<{
+const props = defineProps<{
   menu: ContextMenuState;
   busy?: boolean;
   canMoveToTomorrow: boolean;
@@ -60,6 +60,7 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(focusFirst);
+watch(() => props.menu, focusFirst, { flush: "post" });
 </script>
 
 <template>

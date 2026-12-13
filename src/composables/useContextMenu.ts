@@ -98,6 +98,7 @@ export function useContextMenu(options: ContextMenuOptions) {
     if (target?.closest("input, textarea, [contenteditable='true']")) return;
     event.preventDefault();
     contextMenu.value = null;
+    trigger = null;
     const row = target?.closest<HTMLElement>("[data-task-id]");
     if (row?.dataset.taskId) {
       openForTask(row.dataset.taskId, event.clientX, event.clientY, row);
@@ -119,6 +120,11 @@ export function useContextMenu(options: ContextMenuOptions) {
     trigger = null;
   }
 
+  function dismiss(): void {
+    contextMenu.value = null;
+    trigger = null;
+  }
+
   return {
     contextMenu,
     contextTask,
@@ -130,5 +136,6 @@ export function useContextMenu(options: ContextMenuOptions) {
     onContextMenu,
     openForActiveRow,
     close,
+    dismiss,
   };
 }

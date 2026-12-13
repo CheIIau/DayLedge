@@ -52,6 +52,8 @@ export function useTaskEditor(options: EditorOptions) {
   function closeEditor(): void {
     if (options.busy.value) return;
     editorOpen.value = false;
+    editorTask.value = null;
+    editorDate.value = undefined;
     editorInitialTitle.value = "";
     editorQuickSource.value = null;
     options.error.value = null;
@@ -82,6 +84,8 @@ export function useTaskEditor(options: EditorOptions) {
         }
       }
       editorOpen.value = false;
+      editorTask.value = null;
+      editorDate.value = undefined;
       editorInitialTitle.value = "";
       editorQuickSource.value = null;
       await options.refreshVisible();

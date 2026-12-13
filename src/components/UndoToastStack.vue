@@ -3,8 +3,9 @@ import type { Task } from "../types/domain";
 import { useI18n } from "../i18n";
 
 defineProps<{
-  skipToasts: Array<{ task: Task; date: string }>;
-  pendingDeletes: Array<{ task: Task }>;
+  skipToasts: Array<{ task: Task; date: string; timer: number }>;
+  pendingDeletes: Array<{ task: Task; timer: number }>;
+  raised?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -19,6 +20,7 @@ const { t } = useI18n();
   <div
     v-if="skipToasts.length > 0 || pendingDeletes.length > 0"
     class="toast-stack"
+    :class="{ 'is-raised': raised }"
   >
     <div
       v-for="entry in skipToasts"
@@ -71,6 +73,10 @@ const { t } = useI18n();
   gap: 6px;
   max-width: calc(100vw - 28px);
   transform: translateX(-50%);
+}
+
+.toast-stack.is-raised {
+  bottom: 58px;
 }
 
 .undo-toast {

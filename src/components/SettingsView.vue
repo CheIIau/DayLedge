@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from "vue";
 import type {
   Backdrop,
   Language,
+  ResolvedTheme,
   Settings,
   SettingsPatch,
   Tag,
@@ -22,6 +23,7 @@ const props = defineProps<{
   warnings: string[];
   dataFolder: string;
   tags?: Tag[];
+  resolvedTheme?: ResolvedTheme;
 }>();
 
 const emit = defineEmits<{
@@ -78,7 +80,10 @@ const accentColor = computed(() => props.settings.accent_color);
 const accentPreview = computed(
   () =>
     accentColor.value ||
-    defaultAccent(props.settings.theme === "light" ? "light" : "dark"),
+    defaultAccent(
+      props.resolvedTheme ??
+        (props.settings.theme === "light" ? "light" : "dark"),
+    ),
 );
 
 function setAccent(color: string): void {
@@ -117,14 +122,6 @@ const newTagColor = ref("gray");
 const pendingTagDelete = ref<string | null>(null);
 const nameDrafts = ref<Record<string, string>>({});
 const tagList = computed(() => props.tags ?? []);
-
-watch(
-  () => props.tags,
-  () => {
-    nameDrafts.value = {};
-  },
-  { deep: true },
-);
 
 function addTag(): void {
   const name = newTagName.value.trim();

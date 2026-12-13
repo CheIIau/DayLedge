@@ -527,7 +527,7 @@ pub fn set_window_anchor(
     state: State<'_, AppState>,
     anchor: WindowAnchor,
 ) -> Result<(), String> {
-    let (compact, width, height, read_only) = {
+    let (compact, saved_width, saved_height, read_only) = {
         let data = state.lock_data();
         (
             data.settings.window_bounds.compact,
@@ -542,9 +542,19 @@ pub fn set_window_anchor(
     let window = app
         .get_webview_window("main")
         .ok_or_else(|| "main window is unavailable".to_string())?;
-    win_dwm::place_anchor(&window, anchor, width, height, win_dwm::SCREEN_MARGIN)?;
+    let live = win_dwm::capture_bounds(&app);
+    let width = live.map(|bounds| bounds.width).unwrap_or(saved_width);
+    let height = live.map(|bounds| bounds.height).unwrap_or(saved_height);
+    let (x, y) = win_dwm::move_to_anchor(&window, anchor, width, height, win_dwm::SCREEN_MARGIN)?;
     if !read_only {
-        if let Err(error) = persist_bounds(&app) {
+        if let Err(error) = state.mutate(|data| {
+            let bounds = &mut data.settings.window_bounds;
+            bounds.x = Some(x);
+            bounds.y = Some(y);
+            bounds.width = width;
+            bounds.height = height;
+            Ok(())
+        }) {
             state.push_warning(error);
         }
     }

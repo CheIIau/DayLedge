@@ -223,7 +223,12 @@ pub fn place_bottom_right(
     height: u32,
     margin: i32,
 ) -> Result<(), String> {
-    place_anchor(window, WindowAnchor::BottomRight, width, height, margin)
+    let area = primary_work_area_logical(window)?;
+    let x = area.left + area.width as i32 - width as i32 - margin;
+    let y = area.top + area.height as i32 - height as i32 - margin;
+    window
+        .set_position(LogicalPosition::new(x, y))
+        .map_err(|error| format!("set_position failed: {error}"))
 }
 
 /// Places the window in a corner of the primary monitor work area.
@@ -234,29 +239,73 @@ pub fn place_anchor(
     height: u32,
     margin: i32,
 ) -> Result<(), String> {
-    let (left, top, area_width, area_height) = primary_work_area_logical(window)?;
+    move_to_anchor(window, anchor, width, height, margin).map(|_| ())
+}
+
+/// Moves the window to an anchor and returns the applied logical position.
+pub fn move_to_anchor(
+    window: &WebviewWindow,
+    anchor: WindowAnchor,
+    width: u32,
+    height: u32,
+    margin: i32,
+) -> Result<(i32, i32), String> {
+    let (x, y) = anchor_position_for_window(window, anchor, width, height, margin)?;
+    window
+        .set_position(LogicalPosition::new(x, y))
+        .map_err(|error| format!("set_position failed: {error}"))?;
+    Ok((x, y))
+}
+
+/// Logical primary monitor work area.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WorkArea {
+    pub left: i32,
+    pub top: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// Logical top-left position of an anchored rectangle inside a work area.
+pub fn anchor_position(
+    anchor: WindowAnchor,
+    area: WorkArea,
+    width: u32,
+    height: u32,
+    margin: i32,
+) -> (i32, i32) {
     let width = width as i32;
     let height = height as i32;
     let x = match anchor {
-        WindowAnchor::TopLeft | WindowAnchor::BottomLeft => left + margin,
+        WindowAnchor::TopLeft | WindowAnchor::BottomLeft => area.left + margin,
         WindowAnchor::TopRight | WindowAnchor::BottomRight => {
-            left + area_width as i32 - width - margin
+            area.left + area.width as i32 - width - margin
         }
     };
     let y = match anchor {
-        WindowAnchor::TopLeft | WindowAnchor::TopRight => top + margin,
+        WindowAnchor::TopLeft | WindowAnchor::TopRight => area.top + margin,
         WindowAnchor::BottomLeft | WindowAnchor::BottomRight => {
-            top + area_height as i32 - height - margin
+            area.top + area.height as i32 - height - margin
         }
     };
-    window
-        .set_position(LogicalPosition::new(x.max(left), y.max(top)))
-        .map_err(|error| format!("set_position failed: {error}"))
+    (x.max(area.left), y.max(area.top))
+}
+
+/// Resolves an anchored position against the primary monitor work area.
+pub fn anchor_position_for_window(
+    window: &WebviewWindow,
+    anchor: WindowAnchor,
+    width: u32,
+    height: u32,
+    margin: i32,
+) -> Result<(i32, i32), String> {
+    let area = primary_work_area_logical(window)?;
+    Ok(anchor_position(anchor, area, width, height, margin))
 }
 
 /// Physical work area from `SPI_GETWORKAREA`, converted to logical pixels.
 #[cfg(windows)]
-fn primary_work_area_logical(window: &WebviewWindow) -> Result<(i32, i32, u32, u32), String> {
+fn primary_work_area_logical(window: &WebviewWindow) -> Result<WorkArea, String> {
     // SPI_GETWORKAREA is physical pixels of the primary monitor; divide by that monitor's
     // scale, not by the scale of whichever monitor the window currently sits on.
     let scale = window
@@ -277,15 +326,16 @@ fn primary_work_area_logical(window: &WebviewWindow) -> Result<(i32, i32, u32, u
     }
     .map_err(|error| format!("SPI_GETWORKAREA failed: {error}"))?;
 
-    let left = (rect.left as f64 / scale).round() as i32;
-    let top = (rect.top as f64 / scale).round() as i32;
-    let width = ((rect.right - rect.left) as f64 / scale).round().max(1.0) as u32;
-    let height = ((rect.bottom - rect.top) as f64 / scale).round().max(1.0) as u32;
-    Ok((left, top, width, height))
+    Ok(WorkArea {
+        left: (rect.left as f64 / scale).round() as i32,
+        top: (rect.top as f64 / scale).round() as i32,
+        width: ((rect.right - rect.left) as f64 / scale).round().max(1.0) as u32,
+        height: ((rect.bottom - rect.top) as f64 / scale).round().max(1.0) as u32,
+    })
 }
 
 #[cfg(not(windows))]
-fn primary_work_area_logical(window: &WebviewWindow) -> Result<(i32, i32, u32, u32), String> {
+fn primary_work_area_logical(window: &WebviewWindow) -> Result<WorkArea, String> {
     let monitor = window
         .primary_monitor()
         .map_err(|error| format!("primary_monitor failed: {error}"))?
@@ -293,12 +343,12 @@ fn primary_work_area_logical(window: &WebviewWindow) -> Result<(i32, i32, u32, u
     let scale = monitor.scale_factor();
     let size = monitor.size();
     let position = monitor.position();
-    Ok((
-        (position.x as f64 / scale) as i32,
-        (position.y as f64 / scale) as i32,
-        (size.width as f64 / scale) as u32,
-        (size.height as f64 / scale) as u32,
-    ))
+    Ok(WorkArea {
+        left: (position.x as f64 / scale) as i32,
+        top: (position.y as f64 / scale) as i32,
+        width: (size.width as f64 / scale) as u32,
+        height: (size.height as f64 / scale) as u32,
+    })
 }
 
 /// Ensures at least a usable strip of the saved rectangle is on a connected monitor.
@@ -438,4 +488,50 @@ pub fn schedule_bounds_persist(app: &AppHandle) {
 
 fn wide(value: &str) -> Vec<u16> {
     value.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn anchor_position_targets_each_corner() {
+        let area = WorkArea {
+            left: 0,
+            top: 0,
+            width: 1000,
+            height: 800,
+        };
+        let margin = 16;
+        assert_eq!(
+            anchor_position(WindowAnchor::TopLeft, area, 300, 400, margin),
+            (16, 16)
+        );
+        assert_eq!(
+            anchor_position(WindowAnchor::TopRight, area, 300, 400, margin),
+            (684, 16)
+        );
+        assert_eq!(
+            anchor_position(WindowAnchor::BottomLeft, area, 300, 400, margin),
+            (16, 384)
+        );
+        assert_eq!(
+            anchor_position(WindowAnchor::BottomRight, area, 300, 400, margin),
+            (684, 384)
+        );
+    }
+
+    #[test]
+    fn anchor_position_respects_work_area_origin() {
+        let area = WorkArea {
+            left: -1920,
+            top: 40,
+            width: 1920,
+            height: 1000,
+        };
+        assert_eq!(
+            anchor_position(WindowAnchor::TopLeft, area, 300, 400, 16),
+            (-1904, 56)
+        );
+    }
 }

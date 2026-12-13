@@ -30,6 +30,7 @@ interface SettingsManagerOptions {
   loadCalendar: (showLoading?: boolean) => Promise<void>;
   loadAllTasks: (showLoading?: boolean) => Promise<void>;
   markDataChanged: () => void;
+  markSettingsChanged: () => void;
 }
 
 /** Serializes optimistic settings patches and reconciles backend side effects. */
@@ -90,6 +91,7 @@ export function useSettingsManager(options: SettingsManagerOptions) {
   function queueSettingsPatch(patch: SettingsPatch): void {
     pendingPatches.value.push(patch);
     options.markDataChanged();
+    options.markSettingsChanged();
     refreshOptimisticSettings();
 
     settingsQueue = settingsQueue
@@ -100,6 +102,7 @@ export function useSettingsManager(options: SettingsManagerOptions) {
           const result = await updateSettings(patch);
           options.confirmedSettings.value = result.settings;
           removePendingPatch(patch);
+          options.markSettingsChanged();
           refreshOptimisticSettings();
           options.theme.value = result.theme;
           options.backdropActive.value = result.backdrop_active;
