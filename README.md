@@ -23,16 +23,17 @@ English · [Русский](README.ru.md)
 
 ### Features
 
-- **Compact window and modes:** a narrow 290×300 px+ window with a custom titlebar, always-on-top pin and one-click corner positioning. In widget mode it stays out of the taskbar, lives in the system tray and collapses from a titlebar button into a 150×32 px progress pill, which expands back with its own button. Window mode shows a taskbar button and Alt+Tab entry. Switch modes in Settings or from the tray menu; closing hides the window to the tray.
-- **Tasks:** one-off and recurring — daily, selected weekdays, monthly, yearly and every N days. Notes, priority, colored tags with icons, and reminders.
-- **Fast completion:** click a row to complete it, `Ctrl+click` to select several tasks, drag by the handle to reorder, and undo deletions or skipped occurrences for 5 seconds.
-- **Views:** Today, Tomorrow, a month calendar with task dots, and All Tasks with search, tag/active/archive filters and the task editor.
-- **Windows reminders:** native toast notifications with **Done** and **Snooze 10 min** actions.
-- **Appearance:** dark, light and system themes, Mica or solid backdrop, six accent presets, the Windows accent or a custom color with automatic contrast correction for both themes.
-- **Windows integration:** tray icon, optional launch at startup (starts hidden in the tray, or shows the compact pill without taking focus), configurable global shortcut (default `Ctrl+Alt+T`), single-instance guard with a cross-session data lock and per-monitor DPI-aware window positioning.
+- **Compact window and modes:** a narrow 290×300 px+ window with a custom titlebar, always-on-top pin and one-click corner positioning. In widget mode it stays out of the taskbar, lives in the system tray and collapses from a titlebar button into a compact progress pill whose content, size and click action are configurable. Window mode shows a taskbar button and Alt+Tab entry. Switch modes in Settings or from the tray menu; closing can either hide the window to the tray or quit the app.
+- **Tasks:** one-off and recurring — daily, selected weekdays, monthly, yearly and every N days. Notes, priority, colored tags with icons, and reminders. The context menu can duplicate, pin/unpin, move to today/tomorrow, postpone to another date or remove recurrence.
+- **Fast completion:** click a row to complete it, `Ctrl+click` to select several tasks, drag by the handle to reorder, and undo deletions or skipped occurrences for 5 seconds. Sort tasks with Smart, Manual, Priority or Time order, and hide completed tasks, archived tasks or notes.
+- **Views:** Today, Tomorrow, a month calendar with task dots, All Tasks with search, tag/active/archive filters and the task editor, and Statistics with daily, weekly and monthly completion, current and best streak, a 16-week activity heatmap and habit streaks.
+- **Windows reminders:** native toast notifications with **Done** and **Snooze 10 min** actions, optional sound, quiet hours, remind-before lead time and repeat reminders.
+- **Appearance:** dark, light and system themes; Default, Nord, Warm and High contrast color presets; Mica, Acrylic or solid backdrop; background opacity; six accent presets, the Windows accent or custom colors, with separate light and dark accents and automatic contrast correction.
+- **Formats and localization:** English and Russian UI, including the tray menu, calendar and notifications; 12/24-hour time, first day of week, and locale, DMY, MDY or YMD date formats.
+- **Windows integration:** tray icon (middle-click starts a new task), optional launch at startup (starts hidden in the tray, or shows the compact pill without taking focus), configurable global shortcut (default `Ctrl+Alt+T`), single-instance guard with a cross-session data lock and per-monitor DPI-aware window positioning.
 - **Accessibility:** buttons, tabs, task rows, calendar cells and checkboxes are keyboard-focusable (`Tab`) and activate with `Enter` / `Space`, with a visible focus highlight.
-- **Localization:** English and Russian UI, including the tray menu, calendar and notifications.
-- **Data:** stored locally at `%APPDATA%\DayLedge\data.json` with atomic writes and a `data.json.bak` backup; compatible with 0.2.0 task data.
+- **Updates:** optional check for newer GitHub Releases from Settings, with an in-app banner and a link to the release page.
+- **Data:** stored locally at `%APPDATA%\DayLedge\data.json` with atomic writes and a `data.json.bak` backup; existing 0.2.0 and 0.3.0 task data is preserved and migrated automatically on upgrade.
 
 ### Install
 
