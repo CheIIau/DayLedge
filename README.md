@@ -19,7 +19,7 @@ English · [Русский](README.ru.md)
 
 ---
 
-**DayLedge** is a small desktop planner that keeps today's tasks in sight without getting in the way. Version 0.3.0 is written in **Rust** with a native **GPUI** interface: one process, no WebView2, fully offline, with no account, cloud or telemetry.
+**DayLedge** is a small desktop planner that keeps today's tasks in sight without getting in the way. Version 0.4.0 is written in **Rust** with a native **GPUI** interface: one process, no WebView2, fully offline, with no account, cloud or telemetry.
 
 ### Features
 
@@ -36,7 +36,7 @@ English · [Русский](README.ru.md)
 
 ### Install
 
-1. Download `DayLedge_0.3.0_x64-setup.exe` from [**Releases**](https://github.com/CheIIau/DayLedge/releases/latest).
+1. Download `DayLedge_0.4.0_x64-setup.exe` from [**Releases**](https://github.com/CheIIau/DayLedge/releases/latest).
 2. Run the installer. It installs per user and needs no administrator rights.
 3. Or download the portable `DayLedge.exe` and run it without installing.
 
@@ -87,7 +87,7 @@ Artifacts:
 
 ```text
 target/release/DayLedge.exe
-target/DayLedge_0.3.0_x64-setup.exe
+target/DayLedge_0.4.0_x64-setup.exe
 ```
 
 ### Project layout
