@@ -2,13 +2,13 @@
 //!
 //! The JSON shape here is the on-disk schema (`%APPDATA%\DayLedge\data.json`).
 
-use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Current on-disk schema version.
-pub const SCHEMA_VERSION: u32 = 3;
+pub const SCHEMA_VERSION: u32 = 4;
 
 /// Palette keys accepted for tags. The UI maps these to theme-aware colors.
 pub const TAG_COLORS: [&str; 8] = [
@@ -75,7 +75,102 @@ pub enum WindowMode {
 pub enum Backdrop {
     #[default]
     Mica,
+    Acrylic,
     Solid,
+}
+
+/// Display format for times.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TimeFormat {
+    #[default]
+    H24,
+    H12,
+}
+
+/// First day shown in calendars and weekday pickers.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstDayOfWeek {
+    #[default]
+    Monday,
+    Sunday,
+}
+
+/// Display format for dates.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DateFormat {
+    /// Formats dates using the interface language.
+    #[default]
+    Locale,
+    Dmy,
+    Mdy,
+    Ymd,
+}
+
+/// Default ordering mode for task lists.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SortMode {
+    /// Overdue first, then timed tasks, then manual order.
+    #[default]
+    Smart,
+    Manual,
+    Priority,
+    Time,
+}
+
+/// What the compact pill displays.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PillContent {
+    #[default]
+    Progress,
+    NextTask,
+    Both,
+}
+
+/// Preset widths for the compact pill window.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PillSize {
+    #[default]
+    Small,
+    Medium,
+    Large,
+}
+
+impl PillSize {
+    /// Logical client width of the compact pill in pixels.
+    pub const fn width(self) -> u32 {
+        match self {
+            PillSize::Small => 150,
+            PillSize::Medium => 200,
+            PillSize::Large => 260,
+        }
+    }
+}
+
+/// Action performed when clicking the pill content area.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PillClickAction {
+    #[default]
+    Expand,
+    CompleteNext,
+    None,
+}
+
+/// Built-in surface color presets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ThemePreset {
+    #[default]
+    Default,
+    Nord,
+    Warm,
+    Contrast,
 }
 
 /// One-click window placement presets inside the primary work area.
@@ -215,8 +310,33 @@ pub struct Settings {
     pub global_shortcut: String,
     pub notifications_enabled: bool,
     /// Optional custom accent color in `#RRGGBB`; empty means the Fluent default.
+    /// Used for the dark theme and, unless separate accents are enabled, for both.
     pub accent_color: String,
     pub window_bounds: WindowBounds,
+    pub time_format: TimeFormat,
+    pub first_day_of_week: FirstDayOfWeek,
+    pub date_format: DateFormat,
+    pub sort_mode: SortMode,
+    pub hide_completed: bool,
+    pub hide_archived: bool,
+    pub hide_notes: bool,
+    pub pill_content: PillContent,
+    pub pill_size: PillSize,
+    pub pill_click_action: PillClickAction,
+    pub close_to_tray: bool,
+    pub notification_sound: bool,
+    pub quiet_hours_enabled: bool,
+    pub quiet_hours_start: u8,
+    pub quiet_hours_end: u8,
+    pub reminder_repeat_minutes: u16,
+    pub remind_before_minutes: u16,
+    pub theme_preset: ThemePreset,
+    pub separate_accents: bool,
+    /// Custom accent for the light theme when `separate_accents` is enabled.
+    pub accent_color_light: String,
+    /// Background opacity percentage (50..=100).
+    pub background_opacity: u8,
+    pub check_updates: bool,
 }
 
 impl Default for Settings {
@@ -234,6 +354,28 @@ impl Default for Settings {
             notifications_enabled: true,
             accent_color: String::new(),
             window_bounds: WindowBounds::default(),
+            time_format: TimeFormat::H24,
+            first_day_of_week: FirstDayOfWeek::Monday,
+            date_format: DateFormat::Locale,
+            sort_mode: SortMode::Smart,
+            hide_completed: false,
+            hide_archived: false,
+            hide_notes: false,
+            pill_content: PillContent::Progress,
+            pill_size: PillSize::Small,
+            pill_click_action: PillClickAction::Expand,
+            close_to_tray: true,
+            notification_sound: true,
+            quiet_hours_enabled: false,
+            quiet_hours_start: 22,
+            quiet_hours_end: 8,
+            reminder_repeat_minutes: 0,
+            remind_before_minutes: 0,
+            theme_preset: ThemePreset::Default,
+            separate_accents: false,
+            accent_color_light: String::new(),
+            background_opacity: 100,
+            check_updates: true,
         }
     }
 }
@@ -248,10 +390,57 @@ impl Settings {
             self.global_shortcut = "Ctrl+Alt+T".to_string();
         }
         self.accent_color = normalize_accent_color(&self.accent_color);
+        self.accent_color_light = normalize_accent_color(&self.accent_color_light);
+        self.quiet_hours_start = self.quiet_hours_start.min(23);
+        self.quiet_hours_end = self.quiet_hours_end.min(23);
+        self.reminder_repeat_minutes = self.reminder_repeat_minutes.min(240);
+        self.remind_before_minutes = self.remind_before_minutes.min(120);
+        self.background_opacity = self.background_opacity.clamp(50, 100);
         // Compact mode exists only for the widget; never persist an impossible combination.
         if self.window_mode == WindowMode::Standard {
             self.window_bounds.compact = false;
         }
+    }
+
+    /// Accent setting used for the given resolved theme.
+    pub fn accent_for(&self, dark: bool) -> &str {
+        if !dark && self.separate_accents {
+            &self.accent_color_light
+        } else {
+            &self.accent_color
+        }
+    }
+
+    /// Whether `hour` falls inside the enabled quiet-hours window.
+    pub fn is_quiet_hour(&self, hour: u32) -> bool {
+        if !self.quiet_hours_enabled {
+            return false;
+        }
+        let start = u32::from(self.quiet_hours_start.min(23));
+        let end = u32::from(self.quiet_hours_end.min(23));
+        if start == end {
+            false
+        } else if start < end {
+            hour >= start && hour < end
+        } else {
+            hour >= start || hour < end
+        }
+    }
+
+    /// Moment when the quiet window containing `time` ends, if it is quiet.
+    pub fn quiet_end_after(&self, time: chrono::NaiveDateTime) -> Option<chrono::NaiveDateTime> {
+        if !self.is_quiet_hour(time.hour()) {
+            return None;
+        }
+        let start = u32::from(self.quiet_hours_start.min(23));
+        let end = u32::from(self.quiet_hours_end.min(23));
+        let hour = time.hour();
+        let date = if start < end || hour < end {
+            time.date()
+        } else {
+            time.date() + chrono::Duration::days(1)
+        };
+        date.and_hms_opt(end, 0, 0)
     }
 }
 
@@ -271,6 +460,28 @@ pub struct SettingsPatch {
     pub notifications_enabled: Option<bool>,
     /// Empty string resets to the Fluent default accent.
     pub accent_color: Option<String>,
+    pub time_format: Option<TimeFormat>,
+    pub first_day_of_week: Option<FirstDayOfWeek>,
+    pub date_format: Option<DateFormat>,
+    pub sort_mode: Option<SortMode>,
+    pub hide_completed: Option<bool>,
+    pub hide_archived: Option<bool>,
+    pub hide_notes: Option<bool>,
+    pub pill_content: Option<PillContent>,
+    pub pill_size: Option<PillSize>,
+    pub pill_click_action: Option<PillClickAction>,
+    pub close_to_tray: Option<bool>,
+    pub notification_sound: Option<bool>,
+    pub quiet_hours_enabled: Option<bool>,
+    pub quiet_hours_start: Option<u8>,
+    pub quiet_hours_end: Option<u8>,
+    pub reminder_repeat_minutes: Option<u16>,
+    pub remind_before_minutes: Option<u16>,
+    pub theme_preset: Option<ThemePreset>,
+    pub separate_accents: Option<bool>,
+    pub accent_color_light: Option<String>,
+    pub background_opacity: Option<u8>,
+    pub check_updates: Option<bool>,
 }
 
 impl SettingsPatch {
@@ -308,6 +519,72 @@ impl SettingsPatch {
         }
         if let Some(value) = &self.accent_color {
             settings.accent_color = value.clone();
+        }
+        if let Some(value) = self.time_format {
+            settings.time_format = value;
+        }
+        if let Some(value) = self.first_day_of_week {
+            settings.first_day_of_week = value;
+        }
+        if let Some(value) = self.date_format {
+            settings.date_format = value;
+        }
+        if let Some(value) = self.sort_mode {
+            settings.sort_mode = value;
+        }
+        if let Some(value) = self.hide_completed {
+            settings.hide_completed = value;
+        }
+        if let Some(value) = self.hide_archived {
+            settings.hide_archived = value;
+        }
+        if let Some(value) = self.hide_notes {
+            settings.hide_notes = value;
+        }
+        if let Some(value) = self.pill_content {
+            settings.pill_content = value;
+        }
+        if let Some(value) = self.pill_size {
+            settings.pill_size = value;
+        }
+        if let Some(value) = self.pill_click_action {
+            settings.pill_click_action = value;
+        }
+        if let Some(value) = self.close_to_tray {
+            settings.close_to_tray = value;
+        }
+        if let Some(value) = self.notification_sound {
+            settings.notification_sound = value;
+        }
+        if let Some(value) = self.quiet_hours_enabled {
+            settings.quiet_hours_enabled = value;
+        }
+        if let Some(value) = self.quiet_hours_start {
+            settings.quiet_hours_start = value;
+        }
+        if let Some(value) = self.quiet_hours_end {
+            settings.quiet_hours_end = value;
+        }
+        if let Some(value) = self.reminder_repeat_minutes {
+            settings.reminder_repeat_minutes = value;
+        }
+        if let Some(value) = self.remind_before_minutes {
+            settings.remind_before_minutes = value;
+        }
+        if let Some(value) = self.theme_preset {
+            settings.theme_preset = value;
+        }
+        if let Some(value) = self.separate_accents {
+            settings.separate_accents = value;
+        }
+        if let Some(value) = &self.accent_color_light {
+            settings.accent_color_light = value.clone();
+        }
+        if let Some(value) = self.background_opacity {
+            settings.background_opacity = value;
+        }
+        if let Some(value) = self.check_updates {
+            settings.check_updates = value;
         }
     }
 }
@@ -448,6 +725,9 @@ pub struct Task {
     pub tag_id: Option<Uuid>,
     #[serde(default)]
     pub priority: Priority,
+    /// Pinned tasks stay at the top of day lists.
+    #[serde(default)]
+    pub pinned: bool,
 }
 
 impl Task {
@@ -471,6 +751,7 @@ impl Task {
             order,
             tag_id: None,
             priority: Priority::Normal,
+            pinned: false,
         }
     }
 

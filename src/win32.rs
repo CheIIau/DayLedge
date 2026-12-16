@@ -197,6 +197,9 @@ const CAPTION_GUARD_SUBCLASS_ID: usize = 0x444C_4347;
 
 #[cfg(windows)]
 static COMPACT_MODE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+#[cfg(windows)]
+static COMPACT_WIDTH_PX: std::sync::atomic::AtomicU32 =
+    std::sync::atomic::AtomicU32::new(crate::domain::models::PillSize::Small.width());
 
 #[cfg(windows)]
 pub fn set_compact_mode(compact: bool) {
@@ -205,6 +208,17 @@ pub fn set_compact_mode(compact: bool) {
 
 #[cfg(not(windows))]
 pub fn set_compact_mode(_compact: bool) {}
+
+#[cfg(windows)]
+pub fn set_compact_width(width: u32) {
+    COMPACT_WIDTH_PX.store(
+        width.max(crate::domain::models::PillSize::Small.width()),
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+#[cfg(not(windows))]
+pub fn set_compact_width(_width: u32) {}
 
 /// Maps the size/move loop boundary messages to whether the native caption
 /// buttons should be hidden (`Some(true)`) or restored (`Some(false)`).
@@ -261,7 +275,7 @@ unsafe extern "system" fn caption_resize_subclass_proc(
         };
         let (client_w, client_h) = if compact {
             (
-                crate::app::COMPACT_WIDTH as f64,
+                COMPACT_WIDTH_PX.load(Ordering::Relaxed) as f64,
                 crate::app::COMPACT_HEIGHT as f64,
             )
         } else {

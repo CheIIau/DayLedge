@@ -3,7 +3,7 @@
 //! The UI renders the resulting views and never re-implements recurrence rules.
 
 use crate::domain::models::{
-    AppData, DayView, MonthView, Priority, RecurrenceRule, Task, TaskView,
+    AppData, DayView, MonthView, Priority, RecurrenceRule, SortMode, Task, TaskView,
 };
 use chrono::{
     DateTime, Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Utc,
@@ -135,7 +135,12 @@ pub fn day_view_at(data: &AppData, date: NaiveDate, logical_today: NaiveDate) ->
         .iter()
         .filter_map(|task| task_view_on_at(data, task, date, logical_today))
         .collect();
-    sort_views(&mut tasks, date, data.settings.day_start_hour);
+    sort_views_with_mode(
+        &mut tasks,
+        date,
+        data.settings.day_start_hour,
+        data.settings.sort_mode,
+    );
 
     let total_count = tasks.len() as u32;
     let completed_count = tasks.iter().filter(|view| view.completed).count() as u32;
@@ -272,9 +277,16 @@ pub fn due_reminders_with_lookback(
 ) -> Vec<DueReminder> {
     let today = logical_date(now, day_start_hour);
     let now_local = now.naive_local();
+    let remind_before = Duration::minutes(i64::from(data.settings.remind_before_minutes.min(120)));
+    let next = today.succ_opt();
     let mut dates = vec![today];
     if let Some(previous) = today.pred_opt() {
         dates.push(previous);
+    }
+    if remind_before > Duration::zero()
+        && let Some(next) = next
+    {
+        dates.push(next);
     }
 
     let mut due = Vec::new();
@@ -290,7 +302,14 @@ pub fn due_reminders_with_lookback(
             if view.completed {
                 continue;
             }
-            let due_at = reminder_wall_clock(date, reminder, day_start_hour);
+            let nominal = reminder_wall_clock(date, reminder, day_start_hour);
+            let mut due_at = nominal - remind_before;
+            if data.settings.quiet_hours_enabled
+                && !data.settings.is_quiet_hour(nominal.hour())
+                && let Some(quiet_end) = data.settings.quiet_end_after(due_at)
+            {
+                due_at = quiet_end;
+            }
             if now_local < due_at || now_local - due_at > lookback {
                 continue;
             }
@@ -360,9 +379,12 @@ fn due_date(view: &TaskView) -> Option<NaiveDate> {
     }
 }
 
-/// Sorting rules from SPEC §4.3.
+/// Sorting rules from SPEC §4.3 plus the user-selectable default sort mode.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct SortKey {
+    done: u8,
+    pinned: u8,
+    mode_rank: i64,
     group: SortGroup,
     priority: u8,
     due: Option<NaiveDate>,
@@ -373,42 +395,70 @@ struct SortKey {
     title_lower: String,
 }
 
-fn sort_key(view: &TaskView, date: NaiveDate, day_start_hour: u8) -> SortKey {
+fn reminder_minutes(time: NaiveTime) -> i64 {
+    i64::from(time.hour()) * 60 + i64::from(time.minute())
+}
+
+fn sort_key(view: &TaskView, date: NaiveDate, day_start_hour: u8, mode: SortMode) -> SortKey {
     let group = sort_group(view);
+    let done = u8::from(view.completed);
+    let pinned = if view.completed {
+        1
+    } else {
+        u8::from(!view.task.pinned)
+    };
     let priority = if group != SortGroup::Done && view.task.priority == Priority::Important {
         0
     } else {
         1
-    };
-    let due = if group == SortGroup::Overdue {
-        due_date(view)
-    } else {
-        None
-    };
-    let reminder_at = if group == SortGroup::Timed {
-        view.task
-            .reminder_time
-            .map(|reminder| reminder_wall_clock(date, reminder, day_start_hour))
-    } else {
-        None
     };
     let order = if matches!(group, SortGroup::Overdue | SortGroup::Done) {
         0
     } else {
         view.task.order
     };
-    let completed_at = if group == SortGroup::Done {
+    let due = if mode == SortMode::Smart && group == SortGroup::Overdue {
+        due_date(view)
+    } else {
+        None
+    };
+    let reminder_at = if mode == SortMode::Smart && group == SortGroup::Timed {
+        view.task
+            .reminder_time
+            .map(|reminder| reminder_wall_clock(date, reminder, day_start_hour))
+    } else {
+        None
+    };
+    let completed_at = if mode == SortMode::Smart && group == SortGroup::Done {
         view.completed_at
     } else {
         None
     };
 
+    let (mode_rank, effective_group, effective_priority, effective_order) = match mode {
+        SortMode::Smart => (0, group, priority, order),
+        SortMode::Manual => (0, SortGroup::Plain, 1, view.task.order),
+        SortMode::Priority => (i64::from(priority), SortGroup::Plain, 1, view.task.order),
+        SortMode::Time => {
+            let day_start_minutes = i64::from(day_start_hour) * 60;
+            let rank = view
+                .task
+                .reminder_time
+                .map(|time| (reminder_minutes(time) - day_start_minutes).rem_euclid(1440))
+                .unwrap_or(i64::MAX);
+            (rank, SortGroup::Plain, 1, view.task.order)
+        }
+    };
+
     SortKey {
-        group,
-        priority,
+        done,
+        pinned,
+        mode_rank,
+        group: effective_group,
+        priority: effective_priority,
         due,
         reminder_at,
-        order,
+        order: effective_order,
         completed_at,
         created_at: view.task.created_at,
         title_lower: view.task.title.to_lowercase(),
@@ -417,7 +467,44 @@ fn sort_key(view: &TaskView, date: NaiveDate, day_start_hour: u8) -> SortKey {
 
 /// Sorts task views according to SPEC §4.3, using the logical date for reminder wall clock.
 pub fn sort_views(views: &mut [TaskView], date: NaiveDate, day_start_hour: u8) {
-    views.sort_by_cached_key(|view| sort_key(view, date, day_start_hour));
+    sort_views_with_mode(views, date, day_start_hour, SortMode::Smart);
+}
+
+/// Sorts task views with the selected default sort mode.
+pub fn sort_views_with_mode(
+    views: &mut [TaskView],
+    date: NaiveDate,
+    day_start_hour: u8,
+    mode: SortMode,
+) {
+    views.sort_by_cached_key(|view| sort_key(view, date, day_start_hour, mode));
+}
+
+/// Sorts flat task lists (the All Tasks view) using the selected default sort mode.
+pub fn sort_tasks(tasks: &mut [Task], mode: SortMode) {
+    tasks.sort_by_cached_key(|task| {
+        let pinned = u8::from(!task.pinned);
+        let priority = if task.priority == Priority::Important {
+            0u8
+        } else {
+            1u8
+        };
+        let reminder = task.reminder_time.map(reminder_minutes).unwrap_or(i64::MAX);
+        let (rank, order, archived_last) = match mode {
+            SortMode::Smart => (i64::from(priority), task.order, u8::from(task.archived)),
+            SortMode::Priority => (i64::from(priority), task.order, 0),
+            SortMode::Manual => (0, task.order, 0),
+            SortMode::Time => (reminder, task.order, 0),
+        };
+        (
+            pinned,
+            archived_last,
+            rank,
+            order,
+            task.created_at,
+            task.title.to_lowercase(),
+        )
+    });
 }
 
 #[cfg(test)]
@@ -1053,6 +1140,123 @@ mod tests {
         let data = data_with(vec![task.clone()]);
         assert!(task_view_on_at(&data, &task, date(2026, 12, 9), date(2026, 12, 13)).is_none());
         assert!(task_view_on_at(&data, &task, date(2026, 12, 10), date(2026, 12, 13)).is_some());
+    }
+
+    #[test]
+    fn sort_modes_and_pinned_tasks_order_day_views() {
+        let today = date(2026, 12, 14);
+        let make = |title: &str,
+                    order: i32,
+                    reminder: Option<NaiveTime>,
+                    important: bool,
+                    pinned: bool| {
+            let mut task = task(RecurrenceRule::Daily, date(2026, 12, 1), reminder);
+            task.title = title.to_string();
+            task.order = order;
+            task.priority = if important {
+                Priority::Important
+            } else {
+                Priority::Normal
+            };
+            task.pinned = pinned;
+            task
+        };
+        let mut data = data_with(vec![
+            make("A", 0, None, false, false),
+            make("B", 2, Some(time(10, 0)), false, false),
+            make("C", 1, None, true, false),
+            make("Pinned", 5, None, false, true),
+        ]);
+        let titles = |data: &AppData| -> Vec<String> {
+            day_view_at(data, today, today)
+                .tasks
+                .into_iter()
+                .map(|view| view.task.title)
+                .collect()
+        };
+
+        data.settings.sort_mode = SortMode::Smart;
+        assert_eq!(titles(&data), ["Pinned", "B", "C", "A"]);
+        data.settings.sort_mode = SortMode::Manual;
+        assert_eq!(titles(&data), ["Pinned", "A", "C", "B"]);
+        data.settings.sort_mode = SortMode::Priority;
+        assert_eq!(titles(&data), ["Pinned", "C", "A", "B"]);
+        data.settings.sort_mode = SortMode::Time;
+        assert_eq!(titles(&data), ["Pinned", "B", "A", "C"]);
+    }
+
+    #[test]
+    fn remind_before_shifts_delivery_and_crosses_midnight() {
+        let mut data = AppData::default();
+        data.settings.remind_before_minutes = 30;
+        data.tasks = vec![task(
+            RecurrenceRule::Daily,
+            date(2026, 12, 1),
+            Some(time(0, 15)),
+        )];
+        let due = due_reminders(&data, local_at(2026, 12, 15, 23, 45), 0);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].logical_date, date(2026, 12, 16));
+
+        let mut morning = AppData::default();
+        morning.settings.remind_before_minutes = 15;
+        morning.tasks = vec![task(
+            RecurrenceRule::Daily,
+            date(2026, 12, 1),
+            Some(time(9, 0)),
+        )];
+        assert!(due_reminders(&morning, local_at(2026, 12, 15, 8, 40), 0).is_empty());
+        let due = due_reminders(&morning, local_at(2026, 12, 15, 8, 46), 0);
+        assert_eq!(due.len(), 1);
+    }
+
+    #[test]
+    fn quiet_hours_defer_early_reminder_to_window_end() {
+        let mut data = AppData::default();
+        data.settings.remind_before_minutes = 30;
+        data.settings.quiet_hours_enabled = true;
+        data.settings.quiet_hours_start = 22;
+        data.settings.quiet_hours_end = 8;
+        data.tasks = vec![task(
+            RecurrenceRule::Daily,
+            date(2026, 12, 1),
+            Some(time(8, 15)),
+        )];
+        assert!(due_reminders(&data, local_at(2026, 12, 15, 7, 45), 0).is_empty());
+        let due = due_reminders(&data, local_at(2026, 12, 15, 8, 0), 0);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].logical_date, date(2026, 12, 15));
+
+        let mut undated = AppData::default();
+        undated.settings.remind_before_minutes = 30;
+        undated.tasks = vec![task(
+            RecurrenceRule::Once { date: None },
+            date(2026, 12, 1),
+            Some(time(0, 15)),
+        )];
+        let due = due_reminders(&undated, local_at(2026, 12, 15, 23, 45), 0);
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].logical_date, date(2026, 12, 16));
+    }
+
+    #[test]
+    fn time_sort_respects_logical_day_start() {
+        let today = date(2026, 12, 14);
+        let mut early = task(RecurrenceRule::Daily, date(2026, 12, 1), Some(time(2, 0)));
+        early.title = "Early".into();
+        early.order = 1;
+        let mut morning = task(RecurrenceRule::Daily, date(2026, 12, 1), Some(time(9, 0)));
+        morning.title = "Morning".into();
+        morning.order = 0;
+        let mut data = data_with(vec![early, morning]);
+        data.settings.sort_mode = SortMode::Time;
+        data.settings.day_start_hour = 4;
+        let titles: Vec<String> = day_view_at(&data, today, today)
+            .tasks
+            .into_iter()
+            .map(|view| view.task.title)
+            .collect();
+        assert_eq!(titles, ["Morning", "Early"]);
     }
 
     #[test]

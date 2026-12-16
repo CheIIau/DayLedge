@@ -1,4 +1,5 @@
-use gpui::{Hsla, rgb, rgba};
+use crate::domain::models::{Backdrop, Settings, ThemePreset};
+use gpui::{Hsla, WindowBackgroundAppearance, rgb, rgba};
 
 #[derive(Clone, Copy)]
 pub struct Palette {
@@ -25,95 +26,281 @@ pub struct Palette {
     pub scrollbar_thumb: Hsla,
 }
 
+/// Native window background appearance for the selected backdrop and opacity.
+pub fn window_background_appearance(backdrop: Backdrop, opacity: u8) -> WindowBackgroundAppearance {
+    match backdrop {
+        Backdrop::Mica => WindowBackgroundAppearance::MicaBackdrop,
+        Backdrop::Acrylic => WindowBackgroundAppearance::Blurred,
+        Backdrop::Solid if opacity < 100 => WindowBackgroundAppearance::Transparent,
+        Backdrop::Solid => WindowBackgroundAppearance::Opaque,
+    }
+}
+
 impl Palette {
+    #[cfg(test)]
     pub fn new(dark: bool, mica: bool, accent_setting: &str) -> Self {
+        Self::custom(dark, mica, accent_setting, ThemePreset::Default, 100)
+    }
+
+    pub fn from_settings(dark: bool, settings: &Settings) -> Self {
+        Self::custom(
+            dark,
+            settings.backdrop != Backdrop::Solid,
+            settings.accent_for(dark),
+            settings.theme_preset,
+            settings.background_opacity,
+        )
+    }
+
+    pub fn custom(
+        dark: bool,
+        translucent: bool,
+        accent_setting: &str,
+        preset: ThemePreset,
+        opacity: u8,
+    ) -> Self {
         let (accent, accent_hover, accent_text) = accent_colors(dark, accent_setting);
-        match (dark, mica) {
-            (true, true) => Self {
+        let factor = opacity.clamp(50, 100) as f32 / 100.0;
+        let mut palette = if preset == ThemePreset::Default {
+            match (dark, translucent) {
+                (true, true) => Self {
+                    dark,
+                    mica: translucent,
+                    app_bg: rgba(0x202020b8).into(),
+                    card: rgba(0xffffff0d).into(),
+                    card_hover: rgba(0xffffff15).into(),
+                    card_active: rgba(0xffffff08).into(),
+                    elevated: rgb(0x2c2c2c).into(),
+                    input: rgba(0xffffff0d).into(),
+                    border_subtle: rgba(0xffffff14).into(),
+                    border_strong: rgba(0xffffff29).into(),
+                    text_primary: rgb(0xffffff).into(),
+                    text_secondary: rgba(0xffffffc2).into(),
+                    text_tertiary: rgba(0xffffff8c).into(),
+                    accent,
+                    accent_hover,
+                    accent_text,
+                    danger: rgb(0xff99a4).into(),
+                    danger_bg: rgba(0xff99a424).into(),
+                    scrollbar_thumb: rgba(0xffffff47).into(),
+                },
+                (true, false) => Self {
+                    dark,
+                    mica: translucent,
+                    app_bg: rgb(0x202020).into(),
+                    card: rgb(0x2b2b2b).into(),
+                    card_hover: rgb(0x323232).into(),
+                    card_active: rgb(0x272727).into(),
+                    elevated: rgb(0x2c2c2c).into(),
+                    input: rgb(0x2b2b2b).into(),
+                    border_subtle: rgba(0xffffff13).into(),
+                    border_strong: rgba(0xffffff24).into(),
+                    text_primary: rgb(0xffffff).into(),
+                    text_secondary: rgb(0xcfcfcf).into(),
+                    text_tertiary: rgb(0x8a8a8a).into(),
+                    accent,
+                    accent_hover,
+                    accent_text,
+                    danger: rgb(0xff99a4).into(),
+                    danger_bg: rgba(0xff99a424).into(),
+                    scrollbar_thumb: rgba(0xffffff38).into(),
+                },
+                (false, true) => Self {
+                    dark,
+                    mica: translucent,
+                    app_bg: rgba(0xf3f3f3c7).into(),
+                    card: rgba(0xffffffb3).into(),
+                    card_hover: rgba(0xffffffe6).into(),
+                    card_active: rgba(0xffffff80).into(),
+                    elevated: rgb(0xffffff).into(),
+                    input: rgba(0xffffffb3).into(),
+                    border_subtle: rgba(0x00000012).into(),
+                    border_strong: rgba(0x00000026).into(),
+                    text_primary: rgb(0x1a1a1a).into(),
+                    text_secondary: rgba(0x0000009e).into(),
+                    text_tertiary: rgba(0x0000008c).into(),
+                    accent,
+                    accent_hover,
+                    accent_text,
+                    danger: rgb(0xc42b1c).into(),
+                    danger_bg: rgba(0xc42b1c1a).into(),
+                    scrollbar_thumb: rgba(0x00000047).into(),
+                },
+                (false, false) => Self {
+                    dark,
+                    mica: translucent,
+                    app_bg: rgb(0xf3f3f3).into(),
+                    card: rgb(0xfbfbfb).into(),
+                    card_hover: rgb(0xf5f5f5).into(),
+                    card_active: rgb(0xefefef).into(),
+                    elevated: rgb(0xffffff).into(),
+                    input: rgb(0xfbfbfb).into(),
+                    border_subtle: rgba(0x0000000f).into(),
+                    border_strong: rgba(0x00000024).into(),
+                    text_primary: rgb(0x1a1a1a).into(),
+                    text_secondary: rgb(0x5c5c5c).into(),
+                    text_tertiary: rgb(0x6b6b6b).into(),
+                    accent,
+                    accent_hover,
+                    accent_text,
+                    danger: rgb(0xc42b1c).into(),
+                    danger_bg: rgba(0xc42b1c1a).into(),
+                    scrollbar_thumb: rgba(0x0000003d).into(),
+                },
+            }
+        } else {
+            let (
+                app_bg_rgb,
+                card_rgb,
+                card_hover_rgb,
+                card_active_rgb,
+                elevated_rgb,
+                text_primary_rgb,
+                text_secondary_rgb,
+                text_tertiary_rgb,
+            ) = match (preset, dark) {
+                (ThemePreset::Nord, true) => (
+                    0x242a33, 0x2e3642, 0x363f4d, 0x2a313c, 0x333c4a, 0xffffff, 0xc8d0dc, 0x8e9aab,
+                ),
+                (ThemePreset::Nord, false) => (
+                    0xe9edf2, 0xf7f9fb, 0xeef2f7, 0xe4e9f0, 0xffffff, 0x1c2430, 0x4f5b6b, 0x667384,
+                ),
+                (ThemePreset::Warm, true) => (
+                    0x241f1c, 0x302923, 0x3a322b, 0x2b2520, 0x39302a, 0xfaf3ec, 0xd3c6b9, 0x9c8d7f,
+                ),
+                (ThemePreset::Warm, false) => (
+                    0xf4efe7, 0xfffbf4, 0xf5eee3, 0xece4d9, 0xfffdf9, 0x2a221b, 0x62564b, 0x7b6d60,
+                ),
+                (ThemePreset::Contrast, true) => (
+                    0x000000, 0x111111, 0x1c1c1c, 0x0a0a0a, 0x161616, 0xffffff, 0xe6e6e6, 0xb8b8b8,
+                ),
+                (ThemePreset::Contrast, false) => (
+                    0xffffff, 0xffffff, 0xf0f0f0, 0xe6e6e6, 0xffffff, 0x000000, 0x262626, 0x404040,
+                ),
+                _ => (
+                    0x202020, 0x2b2b2b, 0x323232, 0x272727, 0x2c2c2c, 0xffffff, 0xcfcfcf, 0x8a8a8a,
+                ),
+            };
+            let (
+                app_bg,
+                card,
+                card_hover,
+                card_active,
+                elevated,
+                input,
+                border_subtle,
+                border_strong,
+                text_primary,
+                text_secondary,
+                text_tertiary,
+                danger,
+                danger_bg,
+                scrollbar_thumb,
+            ) = if translucent {
+                if dark {
+                    (
+                        rgba((app_bg_rgb << 8) | 0xb8).into(),
+                        rgba(0xffffff0d).into(),
+                        rgba(0xffffff15).into(),
+                        rgba(0xffffff08).into(),
+                        rgb(elevated_rgb).into(),
+                        rgba(0xffffff0d).into(),
+                        rgba(0xffffff14).into(),
+                        rgba(0xffffff29).into(),
+                        rgb(text_primary_rgb).into(),
+                        rgba(0xffffffc2).into(),
+                        rgba(0xffffff8c).into(),
+                        rgb(0xff99a4).into(),
+                        rgba(0xff99a424).into(),
+                        rgba(0xffffff47).into(),
+                    )
+                } else {
+                    (
+                        rgba((app_bg_rgb << 8) | 0xc7).into(),
+                        rgba(0xffffffb3).into(),
+                        rgba(0xffffffe6).into(),
+                        rgba(0xffffff80).into(),
+                        rgb(elevated_rgb).into(),
+                        rgba(0xffffffb3).into(),
+                        rgba(0x00000012).into(),
+                        rgba(0x00000026).into(),
+                        rgb(text_primary_rgb).into(),
+                        rgba(0x0000009e).into(),
+                        rgba(0x0000008c).into(),
+                        rgb(0xc42b1c).into(),
+                        rgba(0xc42b1c1a).into(),
+                        rgba(0x00000047).into(),
+                    )
+                }
+            } else if dark {
+                (
+                    rgb(app_bg_rgb).into(),
+                    rgb(card_rgb).into(),
+                    rgb(card_hover_rgb).into(),
+                    rgb(card_active_rgb).into(),
+                    rgb(elevated_rgb).into(),
+                    rgb(card_rgb).into(),
+                    rgba(0xffffff13).into(),
+                    rgba(0xffffff24).into(),
+                    rgb(text_primary_rgb).into(),
+                    rgb(text_secondary_rgb).into(),
+                    rgb(text_tertiary_rgb).into(),
+                    rgb(0xff99a4).into(),
+                    rgba(0xff99a424).into(),
+                    rgba(0xffffff38).into(),
+                )
+            } else {
+                (
+                    rgb(app_bg_rgb).into(),
+                    rgb(card_rgb).into(),
+                    rgb(card_hover_rgb).into(),
+                    rgb(card_active_rgb).into(),
+                    rgb(elevated_rgb).into(),
+                    rgb(card_rgb).into(),
+                    rgba(0x0000000f).into(),
+                    rgba(0x00000024).into(),
+                    rgb(text_primary_rgb).into(),
+                    rgb(text_secondary_rgb).into(),
+                    rgb(text_tertiary_rgb).into(),
+                    rgb(0xc42b1c).into(),
+                    rgba(0xc42b1c1a).into(),
+                    rgba(0x0000003d).into(),
+                )
+            };
+            Self {
                 dark,
-                mica,
-                app_bg: rgba(0x202020b8).into(),
-                card: rgba(0xffffff0d).into(),
-                card_hover: rgba(0xffffff15).into(),
-                card_active: rgba(0xffffff08).into(),
-                elevated: rgb(0x2c2c2c).into(),
-                input: rgba(0xffffff0d).into(),
-                border_subtle: rgba(0xffffff14).into(),
-                border_strong: rgba(0xffffff29).into(),
-                text_primary: rgb(0xffffff).into(),
-                text_secondary: rgba(0xffffffc2).into(),
-                text_tertiary: rgba(0xffffff8c).into(),
+                mica: translucent,
+                app_bg,
+                card,
+                card_hover,
+                card_active,
+                elevated,
+                input,
+                border_subtle,
+                border_strong,
+                text_primary,
+                text_secondary,
+                text_tertiary,
                 accent,
                 accent_hover,
                 accent_text,
-                danger: rgb(0xff99a4).into(),
-                danger_bg: rgba(0xff99a424).into(),
-                scrollbar_thumb: rgba(0xffffff47).into(),
-            },
-            (true, false) => Self {
-                dark,
-                mica,
-                app_bg: rgb(0x202020).into(),
-                card: rgb(0x2b2b2b).into(),
-                card_hover: rgb(0x323232).into(),
-                card_active: rgb(0x272727).into(),
-                elevated: rgb(0x2c2c2c).into(),
-                input: rgb(0x2b2b2b).into(),
-                border_subtle: rgba(0xffffff13).into(),
-                border_strong: rgba(0xffffff24).into(),
-                text_primary: rgb(0xffffff).into(),
-                text_secondary: rgb(0xcfcfcf).into(),
-                text_tertiary: rgb(0x8a8a8a).into(),
-                accent,
-                accent_hover,
-                accent_text,
-                danger: rgb(0xff99a4).into(),
-                danger_bg: rgba(0xff99a424).into(),
-                scrollbar_thumb: rgba(0xffffff38).into(),
-            },
-            (false, true) => Self {
-                dark,
-                mica,
-                app_bg: rgba(0xf3f3f3c7).into(),
-                card: rgba(0xffffffb3).into(),
-                card_hover: rgba(0xffffffe6).into(),
-                card_active: rgba(0xffffff80).into(),
-                elevated: rgb(0xffffff).into(),
-                input: rgba(0xffffffb3).into(),
-                border_subtle: rgba(0x00000012).into(),
-                border_strong: rgba(0x00000026).into(),
-                text_primary: rgb(0x1a1a1a).into(),
-                text_secondary: rgba(0x0000009e).into(),
-                text_tertiary: rgba(0x0000008c).into(),
-                accent,
-                accent_hover,
-                accent_text,
-                danger: rgb(0xc42b1c).into(),
-                danger_bg: rgba(0xc42b1c1a).into(),
-                scrollbar_thumb: rgba(0x00000047).into(),
-            },
-            (false, false) => Self {
-                dark,
-                mica,
-                app_bg: rgb(0xf3f3f3).into(),
-                card: rgb(0xfbfbfb).into(),
-                card_hover: rgb(0xf5f5f5).into(),
-                card_active: rgb(0xefefef).into(),
-                elevated: rgb(0xffffff).into(),
-                input: rgb(0xfbfbfb).into(),
-                border_subtle: rgba(0x0000000f).into(),
-                border_strong: rgba(0x00000024).into(),
-                text_primary: rgb(0x1a1a1a).into(),
-                text_secondary: rgb(0x5c5c5c).into(),
-                text_tertiary: rgb(0x6b6b6b).into(),
-                accent,
-                accent_hover,
-                accent_text,
-                danger: rgb(0xc42b1c).into(),
-                danger_bg: rgba(0xc42b1c1a).into(),
-                scrollbar_thumb: rgba(0x0000003d).into(),
-            },
+                danger,
+                danger_bg,
+                scrollbar_thumb,
+            }
+        };
+        if factor < 0.999 {
+            for color in [
+                &mut palette.app_bg,
+                &mut palette.card,
+                &mut palette.card_hover,
+                &mut palette.card_active,
+                &mut palette.input,
+            ] {
+                color.a = (color.a * factor).clamp(0.0, 1.0);
+            }
         }
+        palette
     }
 
     pub fn tag_color(&self, name: &str) -> Hsla {
@@ -413,6 +600,66 @@ mod tests {
             Palette::new(true, false, "\t#00ff80\n").accent,
             color(0x00ff80)
         );
+    }
+
+    #[test]
+    fn theme_presets_change_surfaces_and_opacity_scales_background_alpha() {
+        let default_dark = Palette::custom(true, false, "", ThemePreset::Default, 100);
+        for preset in [ThemePreset::Nord, ThemePreset::Warm, ThemePreset::Contrast] {
+            let palette = Palette::custom(true, false, "", preset, 100);
+            assert_ne!(
+                palette.app_bg, default_dark.app_bg,
+                "{preset:?} dark app_bg"
+            );
+            assert_ne!(palette.card, default_dark.card, "{preset:?} dark card");
+            let light = Palette::custom(false, false, "", preset, 100);
+            let default_light = Palette::custom(false, false, "", ThemePreset::Default, 100);
+            assert_ne!(
+                light.app_bg, default_light.app_bg,
+                "{preset:?} light app_bg"
+            );
+        }
+        let opaque = Palette::custom(true, false, "", ThemePreset::Default, 100);
+        let translucent = Palette::custom(true, false, "", ThemePreset::Default, 50);
+        assert!((opaque.app_bg.a - 1.0).abs() < 1e-4);
+        assert!((translucent.app_bg.a - 0.5).abs() < 0.02);
+        assert!((translucent.card.a - 0.5).abs() < 0.02);
+        assert_eq!(translucent.elevated, opaque.elevated);
+    }
+
+    #[test]
+    fn window_background_appearance_matches_backdrop_and_opacity() {
+        use gpui::WindowBackgroundAppearance;
+        assert_eq!(
+            window_background_appearance(Backdrop::Mica, 100),
+            WindowBackgroundAppearance::MicaBackdrop
+        );
+        assert_eq!(
+            window_background_appearance(Backdrop::Acrylic, 100),
+            WindowBackgroundAppearance::Blurred
+        );
+        assert_eq!(
+            window_background_appearance(Backdrop::Solid, 100),
+            WindowBackgroundAppearance::Opaque
+        );
+        assert_eq!(
+            window_background_appearance(Backdrop::Solid, 80),
+            WindowBackgroundAppearance::Transparent
+        );
+    }
+
+    #[test]
+    fn separate_accent_setting_selects_light_override_only_when_enabled() {
+        let mut settings = Settings {
+            accent_color: "#112233".to_string(),
+            accent_color_light: "#445566".to_string(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.accent_for(true), "#112233");
+        assert_eq!(settings.accent_for(false), "#112233");
+        settings.separate_accents = true;
+        assert_eq!(settings.accent_for(true), "#112233");
+        assert_eq!(settings.accent_for(false), "#445566");
     }
 
     #[test]

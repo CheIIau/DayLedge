@@ -1,13 +1,14 @@
 //! Windows toast notifications, background scheduler and click/action handling.
 
 use crate::domain::engine;
-use crate::domain::models::{AppData, Language, RecurrenceRule};
+use crate::domain::models::{AppData, Language, RecurrenceRule, Settings};
+use crate::i18n::format_time_with;
 use crate::store::SharedStore;
-use chrono::{DateTime, Local, NaiveDate, NaiveTime};
+use chrono::{DateTime, Local, NaiveDate, NaiveTime, Timelike};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration as StdDuration;
 use uuid::Uuid;
 
@@ -245,13 +246,28 @@ fn action_labels(language: Language) -> (&'static str, &'static str) {
     }
 }
 
+/// Whether `now` falls inside the configured quiet-hours window.
+pub fn is_quiet_time(settings: &Settings, now: DateTime<Local>) -> bool {
+    settings.is_quiet_hour(now.hour())
+}
+
+/// Pending repeat reminders shared with snooze callbacks.
+type RepeatMap = Arc<Mutex<HashMap<DeliveryKey, DateTime<Local>>>>;
+
 /// Spawns the single background scheduler loop (first tick immediately).
 pub fn start_scheduler(shared: SharedStore, hwnd: isize) {
     std::thread::spawn(move || {
         let mut delivered_memory: HashSet<DeliveryKey> = HashSet::new();
+        let repeat_next: RepeatMap = Arc::new(Mutex::new(HashMap::new()));
         let mut last_tick = Local::now();
         loop {
-            tick(&shared, hwnd, &mut delivered_memory, &mut last_tick);
+            tick(
+                &shared,
+                hwnd,
+                &mut delivered_memory,
+                &repeat_next,
+                &mut last_tick,
+            );
             std::thread::sleep(TICK);
         }
     });
@@ -282,23 +298,93 @@ fn collect_due_reminders(
         .collect()
 }
 
+fn lock_repeats(
+    repeat_next: &RepeatMap,
+) -> std::sync::MutexGuard<'_, HashMap<DeliveryKey, DateTime<Local>>> {
+    repeat_next
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+}
+
 fn tick(
     shared: &SharedStore,
     hwnd: isize,
     delivered_memory: &mut HashSet<DeliveryKey>,
+    repeat_next: &RepeatMap,
     last_tick: &mut DateTime<Local>,
 ) {
     let now = Local::now();
     let elapsed = (now - *last_tick).num_seconds().max(0) as u64;
     let lookback = reminder_lookback(elapsed);
-
-    let (day_changed, today, due, language) = {
+    let (day_changed, today, due, suppressed, repeat_due, repeat_interval) = {
         let mut store = shared.lock();
         let day_changed = store.refresh_today();
         let today = store.today;
-        let data = &store.data;
-        let due = collect_due_reminders(data, now, lookback, &*delivered_memory);
-        (day_changed, today, due, data.settings.language)
+        let quiet = is_quiet_time(&store.data.settings, now);
+        let candidates = collect_due_reminders(&store.data, now, lookback, &*delivered_memory);
+        let (due, suppressed) = if quiet {
+            (Vec::new(), candidates)
+        } else {
+            (candidates, Vec::new())
+        };
+        let repeat_interval = store.data.settings.reminder_repeat_minutes;
+        let yesterday = today.pred_opt().unwrap_or(today);
+        let mut repeat_due: Vec<(DeliveryKey, engine::DueReminder)> = Vec::new();
+        {
+            let mut repeats = lock_repeats(repeat_next);
+            repeats.retain(|(date, _, _), _| *date >= yesterday);
+            if !store.data.settings.notifications_enabled || repeat_interval == 0 {
+                repeats.clear();
+            } else if !repeats.is_empty() {
+                let mut remove = Vec::new();
+                for (key, next_at) in repeats.iter() {
+                    let (date, task_id, reminder_time) = *key;
+                    if date < today || store.data.task(task_id).is_none() {
+                        remove.push(*key);
+                        continue;
+                    }
+                    if quiet || now < *next_at {
+                        continue;
+                    }
+                    let active = store.data.task(task_id).is_some_and(|task| {
+                        !task.archived
+                            && task.reminder_time == Some(reminder_time)
+                            && !store.data.is_completed_on(task_id, date)
+                            && !store.data.is_skipped_on(task_id, date)
+                            && engine::task_view_on_at(&store.data, task, date, today)
+                                .is_some_and(|view| !view.completed)
+                    });
+                    if active {
+                        if let Some(task) = store.data.task(task_id) {
+                            repeat_due.push((
+                                *key,
+                                engine::DueReminder {
+                                    task_id,
+                                    title: task.title.clone(),
+                                    reminder_time,
+                                    logical_date: date,
+                                },
+                            ));
+                        } else {
+                            remove.push(*key);
+                        }
+                    } else {
+                        remove.push(*key);
+                    }
+                }
+                for key in remove {
+                    repeats.remove(&key);
+                }
+            }
+        }
+        (
+            day_changed,
+            today,
+            due,
+            suppressed,
+            repeat_due,
+            repeat_interval,
+        )
     };
     if day_changed {
         shared.bump();
@@ -315,7 +401,7 @@ fn tick(
             &reminder.title,
             reminder.reminder_time,
             reminder.logical_date,
-            language,
+            repeat_next.clone(),
         ) {
             Ok(()) => {
                 delivered.push(reminder.clone());
@@ -324,8 +410,64 @@ fn tick(
                     reminder.task_id,
                     reminder.reminder_time,
                 ));
+                if repeat_interval > 0 {
+                    let key = (
+                        reminder.logical_date,
+                        reminder.task_id,
+                        reminder.reminder_time,
+                    );
+                    lock_repeats(repeat_next).insert(
+                        key,
+                        now + chrono::Duration::minutes(i64::from(repeat_interval)),
+                    );
+                }
             }
             Err(error) => eprintln!("[scheduler] {error}"),
+        }
+    }
+    for (key, reminder) in &repeat_due {
+        match send_reminder(
+            shared,
+            hwnd,
+            reminder.task_id,
+            &reminder.title,
+            reminder.reminder_time,
+            reminder.logical_date,
+            repeat_next.clone(),
+        ) {
+            Ok(()) => {
+                if repeat_interval > 0 {
+                    lock_repeats(repeat_next).insert(
+                        *key,
+                        now + chrono::Duration::minutes(i64::from(repeat_interval)),
+                    );
+                } else {
+                    lock_repeats(repeat_next).remove(key);
+                }
+            }
+            Err(error) => {
+                eprintln!("[scheduler] {error}");
+                lock_repeats(repeat_next).insert(*key, now + chrono::Duration::minutes(1));
+            }
+        }
+    }
+
+    if !suppressed.is_empty() {
+        for reminder in &suppressed {
+            delivered_memory.insert((
+                reminder.logical_date,
+                reminder.task_id,
+                reminder.reminder_time,
+            ));
+        }
+        let mut store = shared.lock();
+        let result = store.mutate(|data| {
+            mark_delivered_fired(data, &suppressed, today);
+            Ok(())
+        });
+        match result {
+            Ok(()) => shared.bump(),
+            Err(error) => eprintln!("[scheduler] could not persist quiet-hours state: {error}"),
         }
     }
 
@@ -343,6 +485,7 @@ fn tick(
 
     let yesterday = today.pred_opt().unwrap_or(today);
     delivered_memory.retain(|(date, _, _)| *date >= yesterday);
+    lock_repeats(repeat_next).retain(|(date, _, _), _| *date >= yesterday);
     *last_tick = now;
 }
 
@@ -374,17 +517,25 @@ fn complete_in_data(
 
     match task.recurrence {
         RecurrenceRule::Once { .. } => {
-            // A stale toast may be clicked after midnight; completing it on the
-            // current logical day is the useful interpretation for one-offs.
-            if engine::task_view_on_at(data, &task, today, today).is_none() {
+            // Early reminders (remind_before across midnight) belong to the
+            // upcoming logical day; stale toasts complete the current day.
+            let target = if logical_date >= today {
+                logical_date
+            } else {
+                today
+            };
+            if engine::task_view_on_at(data, &task, target, today).is_none() {
                 return Err("task is not visible today".to_string());
             }
-            engine::set_one_off_completed(data, task_id, today, true);
+            engine::set_one_off_completed(data, task_id, target, true);
         }
         _ => {
-            // A snoozed toast clicked after midnight completes today's occurrence
-            // when it exists; otherwise fall back to the occurrence named by the toast.
-            let target = if engine::task_view_on_at(data, &task, today, today).is_some() {
+            // An early reminder for tomorrow completes tomorrow's occurrence.
+            // A stale or snoozed toast clicked after midnight completes today's
+            // occurrence when it exists; otherwise fall back to the toast date.
+            let target = if logical_date > today {
+                logical_date
+            } else if engine::task_view_on_at(data, &task, today, today).is_some() {
                 today
             } else {
                 logical_date
@@ -465,7 +616,13 @@ fn finish_snooze_generation(key: (Uuid, NaiveDate), generation: u64) {
     }
 }
 
-fn schedule_snooze(shared: SharedStore, hwnd: isize, task_id: Uuid, logical_date: NaiveDate) {
+fn schedule_snooze(
+    shared: SharedStore,
+    hwnd: isize,
+    task_id: Uuid,
+    logical_date: NaiveDate,
+    repeat_next: RepeatMap,
+) {
     let initial_payload = {
         let store = shared.lock();
         snooze_payload(&store.data, task_id, logical_date)
@@ -473,32 +630,71 @@ fn schedule_snooze(shared: SharedStore, hwnd: isize, task_id: Uuid, logical_date
     let Some((_, reminder_time, _)) = initial_payload else {
         return;
     };
+    let repeat_key = (logical_date, task_id, reminder_time);
+    lock_repeats(&repeat_next).remove(&repeat_key);
     let key = (task_id, logical_date);
     let generation = next_snooze_generation(key);
     std::thread::spawn(move || {
         std::thread::sleep(StdDuration::from_secs(SNOOZE_SECS));
-        if !snooze_is_current(key, generation) {
+        loop {
+            if !snooze_is_current(key, generation) {
+                return;
+            }
+            let now = Local::now();
+            let (payload, quiet_wait) = {
+                let store = shared.lock();
+                let payload = snooze_payload(&store.data, task_id, logical_date)
+                    .filter(|(_, time, _)| *time == reminder_time);
+                let quiet_wait = if payload.is_some() && is_quiet_time(&store.data.settings, now) {
+                    store
+                        .data
+                        .settings
+                        .quiet_end_after(now.naive_local())
+                        .and_then(|end| end.signed_duration_since(now.naive_local()).to_std().ok())
+                } else {
+                    None
+                };
+                (payload, quiet_wait)
+            };
+            let Some((title, reminder_time, _language)) = payload else {
+                finish_snooze_generation(key, generation);
+                return;
+            };
+            if let Some(wait) = quiet_wait {
+                std::thread::sleep(if wait.is_zero() {
+                    StdDuration::from_millis(50)
+                } else {
+                    wait
+                });
+                continue;
+            }
+            if !snooze_is_current(key, generation) {
+                return;
+            }
+            finish_snooze_generation(key, generation);
+            if let Err(error) = send_reminder(
+                &shared,
+                hwnd,
+                task_id,
+                &title,
+                reminder_time,
+                logical_date,
+                repeat_next.clone(),
+            ) {
+                eprintln!("[notifications] snoozed reminder failed: {error}");
+            } else {
+                let repeat_interval = {
+                    let store = shared.lock();
+                    store.data.settings.reminder_repeat_minutes
+                };
+                if repeat_interval > 0 {
+                    lock_repeats(&repeat_next).insert(
+                        (logical_date, task_id, reminder_time),
+                        Local::now() + chrono::Duration::minutes(i64::from(repeat_interval)),
+                    );
+                }
+            }
             return;
-        }
-        let payload = {
-            let store = shared.lock();
-            snooze_payload(&store.data, task_id, logical_date)
-                .filter(|(_, time, _)| *time == reminder_time)
-        };
-        finish_snooze_generation(key, generation);
-        let Some((title, reminder_time, language)) = payload else {
-            return;
-        };
-        if let Err(error) = send_reminder(
-            &shared,
-            hwnd,
-            task_id,
-            &title,
-            reminder_time,
-            logical_date,
-            language,
-        ) {
-            eprintln!("[notifications] snoozed reminder failed: {error}");
         }
     });
 }
@@ -511,11 +707,27 @@ pub fn send_reminder(
     title: &str,
     reminder_time: NaiveTime,
     logical_date: NaiveDate,
-    language: Language,
+    repeat_next: RepeatMap,
 ) -> Result<(), String> {
-    use tauri_winrt_notification::{Duration as ToastDuration, Toast};
+    use tauri_winrt_notification::{Duration as ToastDuration, Sound, Toast};
 
-    let body = format!("{} · {}", reminder_time.format("%H:%M"), title);
+    let (language, time_format, sound) = {
+        let store = shared.lock();
+        (
+            store.data.settings.language,
+            store.data.settings.time_format,
+            store.data.settings.notification_sound,
+        )
+    };
+    let body = format!(
+        "{} · {}",
+        format_time_with(
+            reminder_time,
+            time_format,
+            crate::i18n::Lang::from(language)
+        ),
+        title
+    );
     let (done, snooze) = action_labels(language);
     let store_for_action = shared.clone();
 
@@ -523,14 +735,19 @@ pub fn send_reminder(
         .title(header(language))
         .text1(&body)
         .duration(ToastDuration::Long)
+        .sound(if sound { Some(Sound::Default) } else { None })
         .add_button(done, "done")
         .add_button(snooze, "snooze")
         .on_activated(move |action| {
             match action.as_deref() {
                 Some("done") => complete_from_toast(&store_for_action, task_id, logical_date),
-                Some("snooze") => {
-                    schedule_snooze(store_for_action.clone(), hwnd, task_id, logical_date)
-                }
+                Some("snooze") => schedule_snooze(
+                    store_for_action.clone(),
+                    hwnd,
+                    task_id,
+                    logical_date,
+                    repeat_next.clone(),
+                ),
                 _ => {
                     if hwnd != 0 {
                         crate::win32::focus_visible_hwnd(hwnd);
@@ -551,7 +768,7 @@ pub fn send_reminder(
     _title: &str,
     _reminder_time: NaiveTime,
     _logical_date: NaiveDate,
-    _language: Language,
+    _repeat_next: RepeatMap,
 ) -> Result<(), String> {
     Err("notifications are only supported on Windows".to_string())
 }
@@ -700,6 +917,92 @@ mod tests {
     }
 
     #[test]
+    fn early_reminder_done_completes_upcoming_occurrence() {
+        let today = logical_date(Local::now(), 0);
+        let tomorrow = today.succ_opt().expect("tomorrow");
+        let mut data = AppData::default();
+        let daily = Task::new("Daily", RecurrenceRule::Daily, today, None, 0);
+        let daily_id = daily.id;
+        let once = Task::new(
+            "Tomorrow once",
+            RecurrenceRule::Once {
+                date: Some(tomorrow),
+            },
+            tomorrow,
+            None,
+            1,
+        );
+        let once_id = once.id;
+        data.tasks.extend([daily, once]);
+
+        complete_in_data(&mut data, daily_id, tomorrow).expect("early daily");
+        assert!(data.is_completed_on(daily_id, tomorrow));
+        assert!(!data.is_completed_on(daily_id, today));
+
+        complete_in_data(&mut data, once_id, tomorrow).expect("early once");
+        assert_eq!(
+            data.one_off_completions
+                .get(&once_id)
+                .expect("completed once")
+                .logical_date,
+            tomorrow
+        );
+    }
+
+    #[test]
+    fn quiet_hours_cover_wrapping_and_same_day_windows() {
+        let mut settings = Settings::default();
+        let now = |hour: u32| {
+            use chrono::TimeZone;
+            Local
+                .with_ymd_and_hms(2026, 12, 15, hour, 0, 0)
+                .single()
+                .expect("local time")
+        };
+        assert!(!is_quiet_time(&settings, now(23)));
+        settings.quiet_hours_enabled = true;
+        settings.quiet_hours_start = 22;
+        settings.quiet_hours_end = 8;
+        for hour in [22, 23, 0, 7] {
+            assert!(is_quiet_time(&settings, now(hour)), "hour {hour}");
+        }
+        for hour in [8, 12, 21] {
+            assert!(!is_quiet_time(&settings, now(hour)), "hour {hour}");
+        }
+        settings.quiet_hours_start = 13;
+        settings.quiet_hours_end = 15;
+        assert!(is_quiet_time(&settings, now(13)));
+        assert!(is_quiet_time(&settings, now(14)));
+        assert!(!is_quiet_time(&settings, now(15)));
+        settings.quiet_hours_start = 5;
+        settings.quiet_hours_end = 5;
+        assert!(!is_quiet_time(&settings, now(5)));
+
+        settings.quiet_hours_start = 22;
+        settings.quiet_hours_end = 8;
+        let late = chrono::NaiveDate::from_ymd_opt(2026, 12, 15)
+            .expect("date")
+            .and_hms_opt(23, 30, 0)
+            .expect("time");
+        assert_eq!(
+            settings.quiet_end_after(late),
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 16)
+                .expect("date")
+                .and_hms_opt(8, 0, 0)
+        );
+        let early = chrono::NaiveDate::from_ymd_opt(2026, 12, 15)
+            .expect("date")
+            .and_hms_opt(7, 0, 0)
+            .expect("time");
+        assert_eq!(
+            settings.quiet_end_after(early),
+            chrono::NaiveDate::from_ymd_opt(2026, 12, 15)
+                .expect("date")
+                .and_hms_opt(8, 0, 0)
+        );
+    }
+
+    #[test]
     fn notification_texts_match_language() {
         assert_eq!(header(Language::En), "Reminder");
         assert_eq!(header(Language::Ru), "Напоминание");
@@ -768,12 +1071,16 @@ mod tests {
             complete_in_data(&mut data, future_daily_id, yesterday).expect_err("not scheduled"),
             "task is not scheduled on this date"
         );
+        complete_in_data(&mut data, future_id, tomorrow).expect("early future once");
         assert_eq!(
-            complete_in_data(&mut data, future_id, tomorrow).expect_err("future once"),
-            "task is not visible today"
+            data.one_off_completions
+                .get(&future_id)
+                .expect("future completion")
+                .logical_date,
+            tomorrow
         );
         assert_eq!(
-            complete_in_data(&mut data, unscheduled_id, tomorrow).expect_err("unscheduled once"),
+            complete_in_data(&mut data, unscheduled_id, today).expect_err("unscheduled once"),
             "task is not visible today"
         );
 

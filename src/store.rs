@@ -1,6 +1,6 @@
 use crate::domain::engine::{self, day_view_at, logical_date, month_view};
 use crate::domain::models::{
-    AppData, Backdrop, DayView, Language, MonthView, Priority, RecurrenceRule, Settings, Tag, Task,
+    AppData, Backdrop, DayView, Language, MonthView, RecurrenceRule, Settings, Tag, Task,
     TaskInput, ThemeSetting, WindowMode, normalize_accent_color,
 };
 use crate::storage::{self, LoadSource, StoragePaths};
@@ -133,12 +133,7 @@ impl Store {
 
     pub fn all_tasks(&self) -> Vec<Task> {
         let mut tasks = self.data.tasks.clone();
-        tasks.sort_by(|a, b| {
-            priority_rank(a.priority)
-                .cmp(&priority_rank(b.priority))
-                .then_with(|| a.order.cmp(&b.order))
-                .then_with(|| a.created_at.cmp(&b.created_at))
-        });
+        engine::sort_tasks(&mut tasks, self.data.settings.sort_mode);
         tasks
     }
 
@@ -167,6 +162,135 @@ impl Store {
         self.data = candidate;
         self.today = today_after;
         Ok(result)
+    }
+
+    /// Applies a settings change in one atomic save.
+    pub fn update_settings(&mut self, change: impl FnOnce(&mut Settings)) -> Result<(), String> {
+        self.mutate(|data| {
+            change(&mut data.settings);
+            data.settings.sanitize();
+            Ok(())
+        })
+    }
+
+    pub fn duplicate_task(&mut self, id: Uuid) -> Result<Task, String> {
+        self.mutate(|data| {
+            let source = data
+                .task(id)
+                .cloned()
+                .ok_or_else(|| "task not found".to_string())?;
+            let order = data
+                .tasks
+                .iter()
+                .map(|task| task.order)
+                .max()
+                .map(|max| max.saturating_add(1))
+                .unwrap_or(0);
+            let mut copy = source;
+            copy.id = Uuid::new_v4();
+            copy.created_at = chrono::Utc::now();
+            copy.order = order;
+            copy.archived = false;
+            copy.pinned = false;
+            copy.validate()?;
+            data.tasks.push(copy.clone());
+            Ok(copy)
+        })
+    }
+
+    /// Moves a one-off task to `target`, or for a recurring task skips the
+    /// occurrence on `occurrence_date` and moves it to `target`. If the series
+    /// already occurs on `target`, the regular occurrence is used instead of
+    /// creating a duplicate one-off copy.
+    pub fn postpone_task(
+        &mut self,
+        id: Uuid,
+        occurrence_date: Option<NaiveDate>,
+        target: NaiveDate,
+    ) -> Result<(), String> {
+        self.mutate(|data| {
+            let today = logical_date(Local::now(), data.settings.day_start_hour);
+            if target < today {
+                return Err("target date must not be in the past".to_string());
+            }
+            let task = data
+                .task(id)
+                .cloned()
+                .ok_or_else(|| "task not found".to_string())?;
+            if matches!(task.recurrence, RecurrenceRule::Once { .. }) {
+                if data.one_off_completions.contains_key(&id) {
+                    return Err("completed tasks cannot be moved".to_string());
+                }
+                let mut updated = task;
+                updated.recurrence = RecurrenceRule::Once { date: Some(target) };
+                updated.start_date = target;
+                updated.validate()?;
+                let existing = data
+                    .task_mut(id)
+                    .ok_or_else(|| "task disappeared".to_string())?;
+                *existing = updated.clone();
+                prune_task_history(data, &updated);
+                return Ok(());
+            }
+            let Some(occurrence_date) = occurrence_date else {
+                return Err("task is not scheduled on this date".to_string());
+            };
+            if occurrence_date == target {
+                return Err("choose a different date".to_string());
+            }
+            if !engine::scheduled_on(&task.recurrence, task.start_date, occurrence_date) {
+                return Err("task is not scheduled on this date".to_string());
+            }
+            if data.is_completed_on(id, occurrence_date) {
+                return Err("completed occurrences cannot be skipped".to_string());
+            }
+            let target_has_occurrence =
+                engine::scheduled_on(&task.recurrence, task.start_date, target)
+                    && !data.is_skipped_on(id, target)
+                    && !data.is_completed_on(id, target);
+            engine::set_recurring_skipped(data, id, occurrence_date, true);
+            if target_has_occurrence {
+                return Ok(());
+            }
+            let order = data
+                .tasks
+                .iter()
+                .map(|task| task.order)
+                .max()
+                .map(|max| max.saturating_add(1))
+                .unwrap_or(0);
+            let mut moved = task;
+            moved.id = Uuid::new_v4();
+            moved.recurrence = RecurrenceRule::Once { date: Some(target) };
+            moved.start_date = target;
+            moved.created_at = chrono::Utc::now();
+            moved.order = order;
+            moved.pinned = false;
+            moved.archived = false;
+            moved.validate()?;
+            data.tasks.push(moved);
+            Ok(())
+        })
+    }
+
+    /// Converts a task into a one-off scheduled on `target` without deleting
+    /// its historical completion records.
+    pub fn convert_to_once(&mut self, id: Uuid, target: NaiveDate) -> Result<(), String> {
+        self.mutate(|data| {
+            let task = data
+                .task(id)
+                .cloned()
+                .ok_or_else(|| "task not found".to_string())?;
+            let mut updated = task;
+            updated.recurrence = RecurrenceRule::Once { date: Some(target) };
+            updated.start_date = target;
+            updated.validate()?;
+            let existing = data
+                .task_mut(id)
+                .ok_or_else(|| "task disappeared".to_string())?;
+            *existing = updated;
+            Ok(())
+        })
     }
 
     pub fn create_task(&mut self, input: TaskInput) -> Result<Task, String> {
@@ -423,14 +547,24 @@ impl Store {
         })
     }
 
+    #[cfg(test)]
     pub fn set_accent_color(&mut self, color: String) -> Result<(), String> {
+        self.set_accent_color_for(true, color)
+    }
+
+    /// Sets the dark/shared accent (`dark == true`) or the light-theme accent.
+    pub fn set_accent_color_for(&mut self, dark: bool, color: String) -> Result<(), String> {
         let raw = color.trim();
         if !raw.is_empty() && normalize_accent_color(raw).is_empty() {
             return Err("accent_color must be #RRGGBB or empty".to_string());
         }
         let color = normalize_accent_color(raw);
         self.mutate(|data| {
-            data.settings.accent_color = color;
+            if dark {
+                data.settings.accent_color = color;
+            } else {
+                data.settings.accent_color_light = color;
+            }
             Ok(())
         })
     }
@@ -621,7 +755,8 @@ fn prune_task_history(data: &mut AppData, task: &Task) {
     data.completions.retain(|date, completions| {
         completions.retain(|completion| {
             completion.task_id != task.id
-                || (!is_once && engine::scheduled_on(&task.recurrence, task.start_date, *date))
+                || is_once
+                || engine::scheduled_on(&task.recurrence, task.start_date, *date)
         });
         !completions.is_empty()
     });
@@ -660,13 +795,6 @@ fn clear_task_completions(data: &mut AppData, id: Uuid) {
     clear_task_fired(data, id);
 }
 
-fn priority_rank(priority: Priority) -> u8 {
-    match priority {
-        Priority::Important => 0,
-        Priority::Normal => 1,
-    }
-}
-
 fn apply_order(data: &mut AppData, ids: &[Uuid]) -> Result<(), String> {
     let mut seen = std::collections::HashSet::new();
     let mut ordered = Vec::with_capacity(ids.len());
@@ -697,7 +825,7 @@ fn apply_order(data: &mut AppData, ids: &[Uuid]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::models::{Completion, OneOffCompletion};
+    use crate::domain::models::{Completion, OneOffCompletion, Priority};
     use chrono::{NaiveTime, Utc};
 
     fn date(year: i32, month: u32, day: u32) -> NaiveDate {
@@ -1858,6 +1986,193 @@ mod tests {
         assert_eq!(store.tag_color(missing), None);
         assert_eq!(store.tag_name(missing), None);
         assert_eq!(store.tag_icon(missing), None);
+    }
+
+    #[test]
+    fn duplicate_task_copies_content_with_fresh_identity_and_order() {
+        let mut source = task(RecurrenceRule::Daily);
+        source.title = "Stretch".to_string();
+        source.notes = "Five minutes".to_string();
+        source.priority = Priority::Important;
+        source.pinned = true;
+        let source_id = source.id;
+        let mut data = AppData::default();
+        data.tasks.push(source);
+        let (_dir, mut store) = store(data);
+
+        let copy = store.duplicate_task(source_id).expect("duplicate");
+        assert_ne!(copy.id, source_id);
+        assert_eq!(copy.title, "Stretch");
+        assert_eq!(copy.notes, "Five minutes");
+        assert_eq!(copy.priority, Priority::Important);
+        assert_eq!(copy.recurrence, RecurrenceRule::Daily);
+        assert!(!copy.pinned);
+        assert_eq!(copy.order, 1);
+        assert_eq!(store.data.tasks.len(), 2);
+        assert!(store.duplicate_task(Uuid::new_v4()).is_err());
+    }
+
+    #[test]
+    fn postpone_moves_one_off_and_splits_recurring_occurrence() {
+        let today = chrono::Local::now().date_naive();
+        let due = today + chrono::Duration::days(2);
+        let once_target = today + chrono::Duration::days(6);
+        let daily_target = today + chrono::Duration::days(3);
+        let once = Task::new(
+            "Once",
+            RecurrenceRule::Once { date: Some(due) },
+            due,
+            None,
+            0,
+        );
+        let once_id = once.id;
+        let mut daily = Task::new("Daily", RecurrenceRule::Daily, today, None, 0);
+        daily.order = 1;
+        let daily_id = daily.id;
+        let mut data = AppData::default();
+        data.tasks.extend([once, daily]);
+        let (_dir, mut store) = store(data);
+
+        store
+            .postpone_task(once_id, None, once_target)
+            .expect("postpone one-off");
+        let moved = store.data.task(once_id).expect("moved once");
+        assert_eq!(
+            moved.recurrence,
+            RecurrenceRule::Once {
+                date: Some(once_target)
+            }
+        );
+        assert_eq!(moved.start_date, once_target);
+
+        // A daily series already occurs on the target day: skip today's
+        // occurrence instead of creating a duplicate one-off copy.
+        store
+            .postpone_task(daily_id, Some(today), daily_target)
+            .expect("postpone occurrence");
+        assert!(store.data.is_skipped_on(daily_id, today));
+        assert_eq!(store.data.tasks.len(), 2);
+
+        // An unscheduled target day receives a one-off copy.
+        let weekly = Task::new(
+            "Weekly",
+            RecurrenceRule::Weekly { weekdays: vec![1] },
+            today,
+            None,
+            2,
+        );
+        let weekly_id = weekly.id;
+        store
+            .mutate(|data| {
+                data.tasks.push(weekly);
+                Ok(())
+            })
+            .expect("add weekly");
+        use chrono::Datelike;
+        let mut occurrence = today;
+        while occurrence.weekday().number_from_monday() != 1 {
+            occurrence += chrono::Duration::days(1);
+        }
+        let target = occurrence + chrono::Duration::days(1);
+        store
+            .postpone_task(weekly_id, Some(occurrence), target)
+            .expect("postpone weekly");
+        assert!(store.data.is_skipped_on(weekly_id, occurrence));
+        let split = store
+            .data
+            .tasks
+            .iter()
+            .find(|task| task.id != once_id && task.id != daily_id && task.id != weekly_id)
+            .expect("one-off copy");
+        assert_eq!(
+            split.recurrence,
+            RecurrenceRule::Once { date: Some(target) }
+        );
+        assert_eq!(split.title, "Weekly");
+        assert_eq!(store.data.tasks.len(), 4);
+    }
+
+    #[test]
+    fn convert_to_once_preserves_history_and_postpone_validates() {
+        use chrono::Datelike;
+        let today = Local::now().date_naive();
+        let mut daily = Task::new("Daily", RecurrenceRule::Daily, today, None, 0);
+        daily.order = 0;
+        let daily_id = daily.id;
+        let completed_once = Task::new(
+            "Done once",
+            RecurrenceRule::Once { date: Some(today) },
+            today,
+            None,
+            1,
+        );
+        let once_id = completed_once.id;
+        let mut data = AppData::default();
+        data.tasks.extend([daily, completed_once]);
+        engine::set_recurring_completed(
+            &mut data,
+            daily_id,
+            today - chrono::Duration::days(1),
+            true,
+        );
+        engine::set_one_off_completed(&mut data, once_id, today, true);
+        let (_dir, mut store) = store(data);
+
+        let target = today + chrono::Duration::days(1);
+        store
+            .convert_to_once(daily_id, target)
+            .expect("convert to once");
+        let converted = store.data.task(daily_id).expect("converted");
+        assert_eq!(
+            converted.recurrence,
+            RecurrenceRule::Once { date: Some(target) }
+        );
+        let yesterday = today - chrono::Duration::days(1);
+        assert!(
+            store
+                .data
+                .completions
+                .get(&yesterday)
+                .is_some_and(|list| list.iter().any(|c| c.task_id == daily_id)),
+            "history must survive recurrence conversion"
+        );
+
+        assert_eq!(
+            store
+                .postpone_task(once_id, None, target)
+                .expect_err("completed once"),
+            "completed tasks cannot be moved"
+        );
+        assert_eq!(
+            store
+                .postpone_task(daily_id, None, yesterday)
+                .expect_err("past target"),
+            "target date must not be in the past"
+        );
+        let next_id = Task::new(
+            "Weekly",
+            RecurrenceRule::Weekly { weekdays: vec![1] },
+            today,
+            None,
+            2,
+        );
+        let next_id_uuid = next_id.id;
+        store
+            .mutate(|data| {
+                data.tasks.push(next_id);
+                Ok(())
+            })
+            .expect("add weekly");
+        let mut occurrence = today;
+        while occurrence.weekday().number_from_monday() != 1 {
+            occurrence += chrono::Duration::days(1);
+        }
+        assert_eq!(
+            store
+                .postpone_task(next_id_uuid, Some(occurrence), occurrence)
+                .expect_err("same date"),
+            "choose a different date"
+        );
     }
 
     #[test]

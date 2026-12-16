@@ -1,5 +1,7 @@
-use crate::domain::models::{Language, RecurrenceRule, Task};
-use chrono::{Datelike, NaiveDate};
+use crate::domain::models::{
+    DateFormat, FirstDayOfWeek, Language, RecurrenceRule, Task, TimeFormat,
+};
+use chrono::{Datelike, NaiveDate, Timelike};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -226,6 +228,94 @@ pub struct Strings {
     pub warning_tray: &'static str,
     pub warning_hotkey: &'static str,
     pub warning_autostart: &'static str,
+    // Formats & sorting
+    pub time_format: &'static str,
+    pub time_24h: &'static str,
+    pub time_12h: &'static str,
+    pub first_day_of_week: &'static str,
+    pub date_format: &'static str,
+    pub date_format_locale: &'static str,
+    pub default_sort: &'static str,
+    pub sort_smart: &'static str,
+    pub sort_manual: &'static str,
+    pub sort_priority: &'static str,
+    pub sort_time: &'static str,
+    pub hide_completed: &'static str,
+    pub hide_archived: &'static str,
+    pub hide_notes: &'static str,
+    // Compact pill
+    pub pill: &'static str,
+    pub pill_content: &'static str,
+    pub pill_content_progress: &'static str,
+    pub pill_content_next: &'static str,
+    pub pill_content_both: &'static str,
+    pub pill_size: &'static str,
+    pub pill_click: &'static str,
+    pub pill_click_expand: &'static str,
+    pub pill_click_complete: &'static str,
+    pub pill_click_none: &'static str,
+    // Window / tray
+    pub close_behavior: &'static str,
+    pub close_to_tray: &'static str,
+    pub close_exit: &'static str,
+    // Context menu
+    pub context_duplicate: &'static str,
+    pub context_pin: &'static str,
+    pub context_unpin: &'static str,
+    pub context_postpone: &'static str,
+    pub context_remove_recurrence: &'static str,
+    pub postpone_title: &'static str,
+    pub postpone_date: &'static str,
+    pub postpone_confirm: &'static str,
+    pub postpone_in_3_days: &'static str,
+    pub postpone_in_week: &'static str,
+    // Notifications
+    pub notification_sound: &'static str,
+    pub quiet_hours: &'static str,
+    pub quiet_from: &'static str,
+    pub quiet_to: &'static str,
+    pub reminder_repeat: &'static str,
+    pub remind_before: &'static str,
+    // Appearance
+    pub theme_preset: &'static str,
+    pub preset_default: &'static str,
+    pub preset_nord: &'static str,
+    pub preset_warm: &'static str,
+    pub preset_contrast: &'static str,
+    pub separate_accents: &'static str,
+    pub accent_dark: &'static str,
+    pub accent_light: &'static str,
+    pub background_opacity: &'static str,
+    pub acrylic: &'static str,
+    // Statistics
+    pub stats: &'static str,
+    pub stats_title: &'static str,
+    pub stats_week: &'static str,
+    pub stats_month: &'static str,
+    pub stats_streak: &'static str,
+    pub stats_best_streak: &'static str,
+    pub stats_heatmap: &'static str,
+    pub stats_heatmap_empty: &'static str,
+    pub stats_habits: &'static str,
+    pub stats_no_habits: &'static str,
+    pub stats_less: &'static str,
+    pub stats_more: &'static str,
+    // Updates & about
+    pub updates: &'static str,
+    pub check_updates: &'static str,
+    pub check_now: &'static str,
+    pub checking_updates: &'static str,
+    pub update_up_to_date: &'static str,
+    pub update_failed: &'static str,
+    pub update_download: &'static str,
+    pub version: &'static str,
+    pub calendar_all_done: &'static str,
+    pub postpone_past: &'static str,
+    pub postpone_same_date: &'static str,
+    pub completed_cannot_move: &'static str,
+    pub update_open_failed: &'static str,
+    pub time_am: &'static str,
+    pub time_pm: &'static str,
 }
 
 pub const EN: Strings = Strings {
@@ -422,6 +512,86 @@ pub const EN: Strings = Strings {
     warning_tray: "Tray icon is unavailable.",
     warning_hotkey: "Global shortcut is unavailable.",
     warning_autostart: "Autostart is unavailable.",
+    time_format: "Time format",
+    time_24h: "24-hour",
+    time_12h: "12-hour",
+    first_day_of_week: "First day of week",
+    date_format: "Date format",
+    date_format_locale: "Language default",
+    default_sort: "Default sort",
+    sort_smart: "Smart",
+    sort_manual: "Manual",
+    sort_priority: "Priority",
+    sort_time: "Time",
+    hide_completed: "Hide completed",
+    hide_archived: "Hide archived",
+    hide_notes: "Hide notes",
+    pill: "Compact pill",
+    pill_content: "Content",
+    pill_content_progress: "Progress",
+    pill_content_next: "Next task",
+    pill_content_both: "Progress + task",
+    pill_size: "Size",
+    pill_click: "Click action",
+    pill_click_expand: "Expand",
+    pill_click_complete: "Complete next task",
+    pill_click_none: "Do nothing",
+    close_behavior: "Closing the window",
+    close_to_tray: "Minimize to tray",
+    close_exit: "Quit DayLedge",
+    context_duplicate: "Duplicate",
+    context_pin: "Pin to top",
+    context_unpin: "Unpin",
+    context_postpone: "Postpone to…",
+    context_remove_recurrence: "Remove recurrence",
+    postpone_title: "Postpone task",
+    postpone_date: "New date",
+    postpone_confirm: "Postpone",
+    postpone_in_3_days: "In 3 days",
+    postpone_in_week: "In a week",
+    notification_sound: "Notification sound",
+    quiet_hours: "Quiet hours",
+    quiet_from: "From",
+    quiet_to: "To",
+    reminder_repeat: "Repeat reminder",
+    remind_before: "Remind before",
+    theme_preset: "Color theme",
+    preset_default: "Default",
+    preset_nord: "Nord",
+    preset_warm: "Warm",
+    preset_contrast: "High contrast",
+    separate_accents: "Separate light/dark accents",
+    accent_dark: "Dark theme accent",
+    accent_light: "Light theme accent",
+    background_opacity: "Background opacity",
+    acrylic: "Acrylic",
+    stats: "Stats",
+    stats_title: "Statistics",
+    stats_week: "This week",
+    stats_month: "This month",
+    stats_streak: "Current streak",
+    stats_best_streak: "Best streak",
+    stats_heatmap: "Activity (last 16 weeks)",
+    stats_heatmap_empty: "Complete tasks to see activity.",
+    stats_habits: "Habit streaks",
+    stats_no_habits: "No recurring tasks yet.",
+    stats_less: "Less",
+    stats_more: "More",
+    updates: "Updates",
+    check_updates: "Check for updates automatically",
+    check_now: "Check now",
+    checking_updates: "Checking for updates…",
+    update_up_to_date: "You have the latest version.",
+    update_failed: "Could not check for updates.",
+    update_download: "Update",
+    version: "Version",
+    calendar_all_done: "All tasks done",
+    postpone_past: "Cannot postpone a task to a past date.",
+    postpone_same_date: "Choose a different date.",
+    completed_cannot_move: "Completed tasks cannot be moved.",
+    update_open_failed: "Could not open the release page.",
+    time_am: "AM",
+    time_pm: "PM",
 };
 
 pub const RU: Strings = Strings {
@@ -618,6 +788,86 @@ pub const RU: Strings = Strings {
     warning_tray: "Значок в трее недоступен.",
     warning_hotkey: "Глобальная горячая клавиша недоступна.",
     warning_autostart: "Автозапуск недоступен.",
+    time_format: "Формат времени",
+    time_24h: "24 часа",
+    time_12h: "12 часов",
+    first_day_of_week: "Первый день недели",
+    date_format: "Формат даты",
+    date_format_locale: "Как в языке",
+    default_sort: "Сортировка по умолчанию",
+    sort_smart: "Умная",
+    sort_manual: "Вручную",
+    sort_priority: "Приоритет",
+    sort_time: "Время",
+    hide_completed: "Скрывать выполненные",
+    hide_archived: "Скрывать архивные",
+    hide_notes: "Скрывать заметки",
+    pill: "Компактная полоска",
+    pill_content: "Содержимое",
+    pill_content_progress: "Прогресс",
+    pill_content_next: "Следующая задача",
+    pill_content_both: "Прогресс + задача",
+    pill_size: "Размер",
+    pill_click: "Действие по клику",
+    pill_click_expand: "Развернуть",
+    pill_click_complete: "Выполнить следующую",
+    pill_click_none: "Ничего",
+    close_behavior: "Закрытие окна",
+    close_to_tray: "Сворачивать в трей",
+    close_exit: "Выходить из DayLedge",
+    context_duplicate: "Дублировать",
+    context_pin: "Закрепить вверху",
+    context_unpin: "Открепить",
+    context_postpone: "Отложить на…",
+    context_remove_recurrence: "Снять повторение",
+    postpone_title: "Отложить задачу",
+    postpone_date: "Новая дата",
+    postpone_confirm: "Отложить",
+    postpone_in_3_days: "Через 3 дня",
+    postpone_in_week: "Через неделю",
+    notification_sound: "Звук уведомлений",
+    quiet_hours: "Тихие часы",
+    quiet_from: "С",
+    quiet_to: "До",
+    reminder_repeat: "Повторять напоминание",
+    remind_before: "Напомнить заранее",
+    theme_preset: "Цветовая тема",
+    preset_default: "Стандартная",
+    preset_nord: "Nord",
+    preset_warm: "Тёплая",
+    preset_contrast: "Контрастная",
+    separate_accents: "Отдельные акценты для тем",
+    accent_dark: "Акцент тёмной темы",
+    accent_light: "Акцент светлой темы",
+    background_opacity: "Непрозрачность фона",
+    acrylic: "Акрил",
+    stats: "Итоги",
+    stats_title: "Статистика",
+    stats_week: "Эта неделя",
+    stats_month: "Этот месяц",
+    stats_streak: "Серия дней",
+    stats_best_streak: "Лучшая серия",
+    stats_heatmap: "Активность (последние 16 недель)",
+    stats_heatmap_empty: "Выполняйте задачи, чтобы увидеть активность.",
+    stats_habits: "Серии привычек",
+    stats_no_habits: "Пока нет повторяющихся задач.",
+    stats_less: "Меньше",
+    stats_more: "Больше",
+    updates: "Обновления",
+    check_updates: "Проверять обновления автоматически",
+    check_now: "Проверить сейчас",
+    checking_updates: "Проверка обновлений…",
+    update_up_to_date: "У вас последняя версия.",
+    update_failed: "Не удалось проверить обновления.",
+    update_download: "Обновить",
+    version: "Версия",
+    calendar_all_done: "Все задачи выполнены",
+    postpone_past: "Нельзя отложить задачу на прошедшую дату.",
+    postpone_same_date: "Выберите другую дату.",
+    completed_cannot_move: "Выполненную задачу нельзя перенести.",
+    update_open_failed: "Не удалось открыть страницу релиза.",
+    time_am: "ДП",
+    time_pm: "ПП",
 };
 
 pub fn tag_delete_confirmation(lang: Lang, name: &str, task_count: usize) -> String {
@@ -826,6 +1076,7 @@ pub fn selection_count(count: usize, lang: Lang) -> String {
     }
 }
 
+#[cfg(test)]
 pub fn reminder_at_label(time: chrono::NaiveTime, lang: Lang) -> String {
     let time = format_time(time);
     match lang {
@@ -834,6 +1085,7 @@ pub fn reminder_at_label(time: chrono::NaiveTime, lang: Lang) -> String {
     }
 }
 
+#[cfg(test)]
 pub fn calendar_add_label(date: NaiveDate, lang: Lang) -> String {
     let date = format_short_date(date, lang);
     match lang {
@@ -932,8 +1184,176 @@ pub fn recurrence_label(task: &Task, lang: Lang) -> String {
     }
 }
 
+#[cfg(test)]
 pub fn format_time(time: chrono::NaiveTime) -> String {
-    time.format("%H:%M").to_string()
+    format_time_with(time, TimeFormat::H24, Lang::En)
+}
+
+pub fn format_time_with(time: chrono::NaiveTime, format: TimeFormat, lang: Lang) -> String {
+    match format {
+        TimeFormat::H24 => time.format("%H:%M").to_string(),
+        TimeFormat::H12 => {
+            let hour = time.hour() % 12;
+            let hour = if hour == 0 { 12 } else { hour };
+            let strings = strings(lang);
+            let suffix = if time.hour() < 12 {
+                strings.time_am
+            } else {
+                strings.time_pm
+            };
+            format!("{hour}:{:02} {suffix}", time.minute())
+        }
+    }
+}
+
+pub fn format_numeric_date(date: NaiveDate, format: DateFormat) -> String {
+    match format {
+        DateFormat::Mdy => format!("{:02}/{:02}/{:04}", date.month(), date.day(), date.year()),
+        DateFormat::Ymd => format!("{:04}-{:02}-{:02}", date.year(), date.month(), date.day()),
+        DateFormat::Locale | DateFormat::Dmy => {
+            format!("{:02}.{:02}.{:04}", date.day(), date.month(), date.year())
+        }
+    }
+}
+
+pub fn format_long_date_with(date: NaiveDate, lang: Lang, format: DateFormat) -> String {
+    match format {
+        DateFormat::Locale => format_long_date(date, lang),
+        other => format_numeric_date(date, other),
+    }
+}
+
+pub fn format_short_date_with(date: NaiveDate, lang: Lang, format: DateFormat) -> String {
+    match format {
+        DateFormat::Locale => format_short_date(date, lang),
+        other => format_numeric_date(date, other),
+    }
+}
+
+pub fn reminder_at_label_with(time: chrono::NaiveTime, lang: Lang, format: TimeFormat) -> String {
+    let time = format_time_with(time, format, lang);
+    match lang {
+        Lang::En => format!("Reminder at {time}"),
+        Lang::Ru => format!("Напоминание в {time}"),
+    }
+}
+
+pub fn calendar_add_label_with(date: NaiveDate, lang: Lang, format: DateFormat) -> String {
+    let date = format_short_date_with(date, lang, format);
+    match lang {
+        Lang::En => format!("Add for {date}"),
+        Lang::Ru => format!("Добавить на {date}"),
+    }
+}
+
+pub fn recurrence_label_with(task: &Task, lang: Lang, format: DateFormat) -> String {
+    match (&task.recurrence, format) {
+        (RecurrenceRule::Once { date: Some(date) }, format) => {
+            format_short_date_with(*date, lang, format)
+        }
+        _ => recurrence_label(task, lang),
+    }
+}
+
+pub fn weekday_order(first: FirstDayOfWeek) -> [u8; 7] {
+    match first {
+        FirstDayOfWeek::Monday => [1, 2, 3, 4, 5, 6, 7],
+        FirstDayOfWeek::Sunday => [7, 1, 2, 3, 4, 5, 6],
+    }
+}
+
+pub fn date_format_pattern(lang: Lang, format: DateFormat) -> &'static str {
+    match (lang, format) {
+        (Lang::En, DateFormat::Locale | DateFormat::Mdy) => "MM/DD/YYYY",
+        (Lang::En, DateFormat::Dmy) => "DD.MM.YYYY",
+        (Lang::Ru, DateFormat::Locale | DateFormat::Dmy) => "ДД.ММ.ГГГГ",
+        (Lang::Ru, DateFormat::Mdy) => "ММ/ДД/ГГГГ",
+        (Lang::En, DateFormat::Ymd) => "YYYY-MM-DD",
+        (Lang::Ru, DateFormat::Ymd) => "ГГГГ-ММ-ДД",
+    }
+}
+
+pub fn date_invalid_message(lang: Lang, format: DateFormat) -> String {
+    let pattern = date_format_pattern(lang, format);
+    match lang {
+        Lang::En => format!("Enter a valid date in {pattern} format."),
+        Lang::Ru => format!(
+            "Проверьте дату: день, месяц и год должны образовывать существующую дату ({pattern})."
+        ),
+    }
+}
+
+pub fn repeat_interval_label(minutes: u16, lang: Lang) -> String {
+    match (minutes, lang) {
+        (0, Lang::En) => strings(lang).off.to_string(),
+        (0, Lang::Ru) => strings(lang).off.to_string(),
+        (minutes, Lang::En) => format!("Every {minutes} min"),
+        (minutes, Lang::Ru) => format!("Каждые {minutes} мин"),
+    }
+}
+
+pub fn remind_before_label(minutes: u16, lang: Lang) -> String {
+    match (minutes, lang) {
+        (0, Lang::En) => "On time".to_string(),
+        (0, Lang::Ru) => "Вовремя".to_string(),
+        (minutes, Lang::En) => format!("{minutes} min before"),
+        (minutes, Lang::Ru) => format!("За {minutes} мин"),
+    }
+}
+
+pub fn format_streak_days(days: u32, lang: Lang) -> String {
+    match lang {
+        Lang::En => {
+            if days == 1 {
+                "1 day".to_string()
+            } else {
+                format!("{days} days")
+            }
+        }
+        Lang::Ru => {
+            let last_two = days % 100;
+            let last_one = days % 10;
+            let word = if last_one == 1 && last_two != 11 {
+                "день"
+            } else if (2..=4).contains(&last_one) && !(12..=14).contains(&last_two) {
+                "дня"
+            } else {
+                "дней"
+            };
+            format!("{days} {word}")
+        }
+    }
+}
+
+pub fn update_available_message(lang: Lang, version: &str) -> String {
+    let version = version.trim_start_matches(['v', 'V']);
+    match lang {
+        Lang::En => format!("Version {version} is available."),
+        Lang::Ru => format!("Доступна версия {version}."),
+    }
+}
+
+pub fn heatmap_day_tooltip(lang: Lang, date: &str, count: u32) -> String {
+    match lang {
+        Lang::En => match count {
+            0 => format!("{date}: no completed tasks"),
+            1 => format!("{date}: 1 task completed"),
+            count => format!("{date}: {count} tasks completed"),
+        },
+        Lang::Ru => match count {
+            0 => format!("{date}: нет выполненных задач"),
+            count => format!("{date}: выполнено задач — {count}"),
+        },
+    }
+}
+
+pub fn format_completion_percent(completed: u32, total: u32) -> String {
+    let percent = if total == 0 {
+        0
+    } else {
+        ((u64::from(completed) * 100 + u64::from(total) / 2) / u64::from(total)) as u32
+    };
+    format!("{percent}%")
 }
 
 #[cfg(test)]
@@ -948,6 +1368,95 @@ mod tests {
 
     fn task_with(rule: RecurrenceRule) -> Task {
         Task::new("Task", rule, date(2026, 12, 14), None, 0)
+    }
+
+    #[test]
+    fn formats_dates_times_and_labels_for_configured_formats() {
+        let day = date(2026, 12, 14);
+        assert_eq!(
+            format_time_with(
+                NaiveTime::from_hms_opt(15, 5, 0).expect("time"),
+                TimeFormat::H12,
+                Lang::En
+            ),
+            "3:05 PM"
+        );
+        assert_eq!(
+            format_time_with(
+                NaiveTime::from_hms_opt(0, 30, 0).expect("time"),
+                TimeFormat::H12,
+                Lang::En
+            ),
+            "12:30 AM"
+        );
+        assert_eq!(
+            format_time_with(
+                NaiveTime::from_hms_opt(12, 0, 0).expect("time"),
+                TimeFormat::H12,
+                Lang::En
+            ),
+            "12:00 PM"
+        );
+        assert_eq!(
+            format_time_with(
+                NaiveTime::from_hms_opt(15, 5, 0).expect("time"),
+                TimeFormat::H12,
+                Lang::Ru
+            ),
+            "3:05 ПП"
+        );
+        assert_eq!(
+            format_long_date_with(day, Lang::En, DateFormat::Dmy),
+            "14.12.2026"
+        );
+        assert_eq!(
+            format_long_date_with(day, Lang::En, DateFormat::Mdy),
+            "12/14/2026"
+        );
+        assert_eq!(
+            format_short_date_with(day, Lang::Ru, DateFormat::Ymd),
+            "2026-12-14"
+        );
+        assert_eq!(
+            format_long_date_with(day, Lang::En, DateFormat::Locale),
+            "Mon, Dec 14"
+        );
+        let time = NaiveTime::from_hms_opt(21, 0, 0).expect("time");
+        assert_eq!(
+            reminder_at_label_with(time, Lang::En, TimeFormat::H12),
+            "Reminder at 9:00 PM"
+        );
+        assert_eq!(
+            calendar_add_label_with(day, Lang::En, DateFormat::Ymd),
+            "Add for 2026-12-14"
+        );
+        assert_eq!(weekday_order(FirstDayOfWeek::Monday), [1, 2, 3, 4, 5, 6, 7]);
+        assert_eq!(weekday_order(FirstDayOfWeek::Sunday), [7, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(date_format_pattern(Lang::En, DateFormat::Mdy), "MM/DD/YYYY");
+        assert_eq!(
+            date_format_pattern(Lang::En, DateFormat::Locale),
+            "MM/DD/YYYY"
+        );
+        assert_eq!(
+            date_format_pattern(Lang::Ru, DateFormat::Locale),
+            "ДД.ММ.ГГГГ"
+        );
+        assert_eq!(
+            update_available_message(Lang::En, "v0.4.0"),
+            "Version 0.4.0 is available."
+        );
+        assert!(date_invalid_message(Lang::Ru, DateFormat::Ymd).contains("ГГГГ-ММ-ДД"));
+        assert_eq!(repeat_interval_label(0, Lang::En), "Off");
+        assert_eq!(repeat_interval_label(15, Lang::En), "Every 15 min");
+        assert_eq!(remind_before_label(0, Lang::Ru), "Вовремя");
+        assert_eq!(remind_before_label(10, Lang::Ru), "За 10 мин");
+        assert_eq!(format_streak_days(1, Lang::Ru), "1 день");
+        assert_eq!(format_streak_days(2, Lang::Ru), "2 дня");
+        assert_eq!(format_streak_days(5, Lang::Ru), "5 дней");
+        assert_eq!(format_streak_days(21, Lang::Ru), "21 день");
+        assert_eq!(format_completion_percent(1, 3), "33%");
+        assert_eq!(format_completion_percent(0, 0), "0%");
+        assert!(heatmap_day_tooltip(Lang::En, "Dec 14", 2).contains("2 tasks"));
     }
 
     #[test]

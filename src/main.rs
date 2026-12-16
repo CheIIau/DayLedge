@@ -7,17 +7,16 @@ mod domain;
 mod i18n;
 mod instance;
 mod notifications;
+mod stats;
 mod storage;
 mod store;
 mod theme;
 mod tray;
+mod updates;
 mod win32;
 
-use app::{COMPACT_HEIGHT, COMPACT_WIDTH, DayLedgeApp};
-use gpui::{
-    App, AppContext, Bounds, QuitMode, TaskExt, WindowBackgroundAppearance, WindowBounds,
-    WindowOptions, px, size,
-};
+use app::{COMPACT_HEIGHT, DayLedgeApp};
+use gpui::{App, AppContext, Bounds, QuitMode, TaskExt, WindowBounds, WindowOptions, px, size};
 use gpui_component::Root;
 use gpui_platform::application;
 use store::Store;
@@ -43,15 +42,16 @@ fn main() {
             {
                 store.warnings.push(error);
             }
-            let mica = matches!(
+            let window_background = crate::theme::window_background_appearance(
                 store.data.settings.backdrop,
-                crate::domain::models::Backdrop::Mica
+                store.data.settings.background_opacity,
             );
 
             let saved = &store.data.settings.window_bounds;
             let compact = saved.compact;
+            let pill_width = store.data.settings.pill_size.width();
             let window_size = if compact {
-                size(px(COMPACT_WIDTH as f32), px(COMPACT_HEIGHT as f32))
+                size(px(pill_width as f32), px(COMPACT_HEIGHT as f32))
             } else {
                 size(
                     px(saved.width.max(290) as f32),
@@ -59,7 +59,7 @@ fn main() {
                 )
             };
             let min_size = if compact {
-                size(px(COMPACT_WIDTH as f32), px(COMPACT_HEIGHT as f32))
+                size(px(pill_width as f32), px(COMPACT_HEIGHT as f32))
             } else {
                 size(px(290.), px(300.))
             };
@@ -75,11 +75,7 @@ fn main() {
                         appears_transparent: true,
                         traffic_light_position: None,
                     }),
-                    window_background: if mica {
-                        WindowBackgroundAppearance::MicaBackdrop
-                    } else {
-                        WindowBackgroundAppearance::Opaque
-                    },
+                    window_background,
                     window_min_size: Some(min_size),
                     ..Default::default()
                 },

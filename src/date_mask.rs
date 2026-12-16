@@ -15,22 +15,6 @@ pub enum DateSegment {
 
 impl DateSegment {
     pub const ALL: [Self; 3] = [Self::Day, Self::Month, Self::Year];
-
-    fn index(self) -> usize {
-        match self {
-            Self::Day => 0,
-            Self::Month => 1,
-            Self::Year => 2,
-        }
-    }
-
-    fn next(self) -> Option<Self> {
-        match self {
-            Self::Day => Some(Self::Month),
-            Self::Month => Some(Self::Year),
-            Self::Year => None,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -43,6 +27,7 @@ pub struct DateMask {
     segment: DateSegment,
     /// First digit of an incomplete two-digit day/month segment.
     pending_digit: Option<u32>,
+    order: [DateSegment; 3],
 }
 
 impl Default for DateMask {
@@ -60,9 +45,11 @@ impl DateMask {
             year_buffer: None,
             segment: DateSegment::Day,
             pending_digit: None,
+            order: DateSegment::ALL,
         }
     }
 
+    #[cfg(test)]
     pub fn from_date(date: Option<NaiveDate>) -> Self {
         let mut this = Self::empty();
         if let Some(date) = date {
@@ -71,10 +58,41 @@ impl DateMask {
         this
     }
 
+    pub fn from_date_with_order(date: Option<NaiveDate>, order: [DateSegment; 3]) -> Self {
+        let mut this = Self::empty();
+        this.set_order(order);
+        this.set_date(date);
+        this
+    }
+
+    pub fn set_order(&mut self, order: [DateSegment; 3]) {
+        self.order = order;
+        if !self.order.contains(&self.segment) {
+            self.segment = self.order[0];
+        }
+    }
+
+    pub fn order(&self) -> [DateSegment; 3] {
+        self.order
+    }
+
+    fn advance_segment(&mut self) {
+        let Some(index) = self
+            .order
+            .iter()
+            .position(|segment| *segment == self.segment)
+        else {
+            return;
+        };
+        if let Some(next) = self.order.get(index + 1) {
+            self.segment = *next;
+        }
+    }
+
     pub fn set_date(&mut self, date: Option<NaiveDate>) {
         self.pending_digit = None;
         self.year_buffer = None;
-        self.segment = DateSegment::Day;
+        self.segment = self.order[0];
         match date {
             Some(date) if (1..=9999).contains(&date.year()) => {
                 self.day = Some(date.day());
@@ -198,9 +216,7 @@ impl DateMask {
         };
         if complete {
             self.pending_digit = None;
-            if let Some(next) = self.segment.next() {
-                self.segment = next;
-            }
+            self.advance_segment();
         } else {
             self.pending_digit = Some(digit);
         }
@@ -219,6 +235,7 @@ impl DateMask {
                 None
             };
             self.year_buffer = None;
+            self.advance_segment();
         } else {
             self.year_buffer = Some((value, count));
         }
@@ -298,14 +315,17 @@ impl DateMask {
     }
 
     pub fn move_segment(&mut self, offset: isize) -> bool {
-        let current = self.segment.index() as isize;
-        let Some(next) = current.checked_add(offset).and_then(|index| {
-            if (0..DateSegment::ALL.len() as isize).contains(&index) {
-                Some(DateSegment::ALL[index as usize])
-            } else {
-                None
-            }
-        }) else {
+        let Some(current) = self
+            .order
+            .iter()
+            .position(|segment| *segment == self.segment)
+        else {
+            return false;
+        };
+        let Some(next) = current
+            .checked_add_signed(offset)
+            .and_then(|index| self.order.get(index).copied())
+        else {
             return false;
         };
         if next == self.segment {
@@ -459,6 +479,38 @@ mod tests {
         leap.select_segment(DateSegment::Day);
         assert!(leap.step(1));
         assert_eq!(leap.day(), Some(1));
+    }
+
+    #[test]
+    fn custom_order_supports_year_month_day_and_advances_segments() {
+        let mut mask = DateMask::from_date_with_order(
+            None,
+            [DateSegment::Year, DateSegment::Month, DateSegment::Day],
+        );
+        assert_eq!(mask.segment(), DateSegment::Year);
+        type_digits(&mut mask, "20261231");
+        assert_eq!(mask.date(), Some(date(2026, 12, 31)));
+        assert_eq!(
+            mask.order(),
+            [DateSegment::Year, DateSegment::Month, DateSegment::Day]
+        );
+
+        let mut filled = DateMask::from_date_with_order(
+            Some(date(2026, 12, 31)),
+            [DateSegment::Year, DateSegment::Month, DateSegment::Day],
+        );
+        assert!(filled.move_segment(1));
+        assert_eq!(filled.segment(), DateSegment::Month);
+        assert!(filled.move_segment(-1));
+        assert_eq!(filled.segment(), DateSegment::Year);
+        assert!(!filled.move_segment(-1));
+
+        let mut month_first = DateMask::from_date_with_order(
+            None,
+            [DateSegment::Month, DateSegment::Day, DateSegment::Year],
+        );
+        type_digits(&mut month_first, "12312026");
+        assert_eq!(month_first.date(), Some(date(2026, 12, 31)));
     }
 
     #[test]
