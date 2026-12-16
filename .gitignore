@@ -1,12 +1,9 @@
-# Dependencies
-node_modules/
+# Rust build output
+/target/
 
-# Frontend build output
-dist/
-
-# Rust / Tauri build output
-src-tauri/target/
-src-tauri/gen/schemas/
+# Local review notes
+/reviews/
+/design-review.md
 
 # Local tooling
 .codegraph/

@@ -13,41 +13,44 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install frontend dependencies
-        run: npm ci
-
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
 
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: src-tauri -> target
+          workspaces: . -> target
 
-      - name: Build and publish release
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: DayLedge ${{ github.ref_name }}
-          releaseBody: |
-            Windows 11 x64 build.
+      - name: Locate Windows SDK fxc.exe
+        shell: pwsh
+        run: |
+          $fxc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter fxc.exe -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -match '\\x64\\fxc\.exe$' } |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+          if (-not $fxc) { throw "fxc.exe not found in Windows SDK" }
+          "GPUI_FXC_PATH=$($fxc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-            - `DayLedge_*_x64-setup.exe` — per-user installer, no administrator rights required
-            - `DayLedge.exe` — portable build
+      - name: Install NSIS
+        run: choco install nsis --no-progress -y
 
-            The binaries are not code-signed, so Windows SmartScreen may show a warning on first launch.
-          releaseDraft: false
-          prerelease: false
+      - name: Build release and installer
+        shell: pwsh
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          & .\scripts\package.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item "target\release\DayLedge.exe" "target\DayLedge.exe" -Force
+          Write-Output "DAYLEDGE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
-      - name: Upload portable executable
+      - name: Publish GitHub Release
+        shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release upload "${{ github.ref_name }}" "src-tauri/target/release/DayLedge.exe" --clobber
+        run: |
+          $version = $env:DAYLEDGE_VERSION
+          gh release create "${{ github.ref_name }}" `
+            "target/DayLedge.exe" `
+            "target/DayLedge_${version}_x64-setup.exe" `
+            --title "DayLedge ${{ github.ref_name }}" `
+            --notes-file ".github/release-notes.md"
