@@ -547,24 +547,15 @@ impl Store {
         })
     }
 
-    #[cfg(test)]
+    /// Sets the custom accent color (`#RRGGBB`) or resets it with an empty string.
     pub fn set_accent_color(&mut self, color: String) -> Result<(), String> {
-        self.set_accent_color_for(true, color)
-    }
-
-    /// Sets the dark/shared accent (`dark == true`) or the light-theme accent.
-    pub fn set_accent_color_for(&mut self, dark: bool, color: String) -> Result<(), String> {
         let raw = color.trim();
         if !raw.is_empty() && normalize_accent_color(raw).is_empty() {
             return Err("accent_color must be #RRGGBB or empty".to_string());
         }
         let color = normalize_accent_color(raw);
         self.mutate(|data| {
-            if dark {
-                data.settings.accent_color = color;
-            } else {
-                data.settings.accent_color_light = color;
-            }
+            data.settings.accent_color = color;
             Ok(())
         })
     }

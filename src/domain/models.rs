@@ -75,6 +75,7 @@ pub enum WindowMode {
 pub enum Backdrop {
     #[default]
     Mica,
+    /// Legacy 0.4.0 acrylic material; normalized to [`Backdrop::Solid`] on load.
     Acrylic,
     Solid,
 }
@@ -310,7 +311,6 @@ pub struct Settings {
     pub global_shortcut: String,
     pub notifications_enabled: bool,
     /// Optional custom accent color in `#RRGGBB`; empty means the Fluent default.
-    /// Used for the dark theme and, unless separate accents are enabled, for both.
     pub accent_color: String,
     pub window_bounds: WindowBounds,
     pub time_format: TimeFormat,
@@ -331,11 +331,6 @@ pub struct Settings {
     pub reminder_repeat_minutes: u16,
     pub remind_before_minutes: u16,
     pub theme_preset: ThemePreset,
-    pub separate_accents: bool,
-    /// Custom accent for the light theme when `separate_accents` is enabled.
-    pub accent_color_light: String,
-    /// Background opacity percentage (50..=100).
-    pub background_opacity: u8,
     pub check_updates: bool,
 }
 
@@ -372,9 +367,6 @@ impl Default for Settings {
             reminder_repeat_minutes: 0,
             remind_before_minutes: 0,
             theme_preset: ThemePreset::Default,
-            separate_accents: false,
-            accent_color_light: String::new(),
-            background_opacity: 100,
             check_updates: true,
         }
     }
@@ -390,24 +382,16 @@ impl Settings {
             self.global_shortcut = "Ctrl+Alt+T".to_string();
         }
         self.accent_color = normalize_accent_color(&self.accent_color);
-        self.accent_color_light = normalize_accent_color(&self.accent_color_light);
         self.quiet_hours_start = self.quiet_hours_start.min(23);
         self.quiet_hours_end = self.quiet_hours_end.min(23);
         self.reminder_repeat_minutes = self.reminder_repeat_minutes.min(240);
         self.remind_before_minutes = self.remind_before_minutes.min(120);
-        self.background_opacity = self.background_opacity.clamp(50, 100);
+        if self.backdrop == Backdrop::Acrylic {
+            self.backdrop = Backdrop::Solid;
+        }
         // Compact mode exists only for the widget; never persist an impossible combination.
         if self.window_mode == WindowMode::Standard {
             self.window_bounds.compact = false;
-        }
-    }
-
-    /// Accent setting used for the given resolved theme.
-    pub fn accent_for(&self, dark: bool) -> &str {
-        if !dark && self.separate_accents {
-            &self.accent_color_light
-        } else {
-            &self.accent_color
         }
     }
 
@@ -478,9 +462,6 @@ pub struct SettingsPatch {
     pub reminder_repeat_minutes: Option<u16>,
     pub remind_before_minutes: Option<u16>,
     pub theme_preset: Option<ThemePreset>,
-    pub separate_accents: Option<bool>,
-    pub accent_color_light: Option<String>,
-    pub background_opacity: Option<u8>,
     pub check_updates: Option<bool>,
 }
 
@@ -573,15 +554,6 @@ impl SettingsPatch {
         }
         if let Some(value) = self.theme_preset {
             settings.theme_preset = value;
-        }
-        if let Some(value) = self.separate_accents {
-            settings.separate_accents = value;
-        }
-        if let Some(value) = &self.accent_color_light {
-            settings.accent_color_light = value.clone();
-        }
-        if let Some(value) = self.background_opacity {
-            settings.background_opacity = value;
         }
         if let Some(value) = self.check_updates {
             settings.check_updates = value;
@@ -1111,6 +1083,20 @@ mod tests {
         .apply_to(&mut settings);
         settings.sanitize();
         assert_eq!(settings.accent_color, "");
+    }
+
+    #[test]
+    fn settings_sanitize_normalizes_legacy_acrylic_backdrop_to_solid() {
+        let mut settings: Settings = serde_json::from_str(
+            r##"{ "backdrop": "acrylic", "background_opacity": 70, "separate_accents": true, "accent_color_light": "#112233" }"##,
+        )
+        .expect("legacy settings");
+        settings.sanitize();
+        assert_eq!(settings.backdrop, Backdrop::Solid);
+        let reserialized = serde_json::to_value(&settings).expect("serialize");
+        assert!(reserialized.get("background_opacity").is_none());
+        assert!(reserialized.get("separate_accents").is_none());
+        assert!(reserialized.get("accent_color_light").is_none());
     }
 
     #[test]

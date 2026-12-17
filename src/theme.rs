@@ -26,29 +26,27 @@ pub struct Palette {
     pub scrollbar_thumb: Hsla,
 }
 
-/// Native window background appearance for the selected backdrop and opacity.
-pub fn window_background_appearance(backdrop: Backdrop, opacity: u8) -> WindowBackgroundAppearance {
+/// Native window background appearance for the selected backdrop.
+pub fn window_background_appearance(backdrop: Backdrop) -> WindowBackgroundAppearance {
     match backdrop {
         Backdrop::Mica => WindowBackgroundAppearance::MicaBackdrop,
-        Backdrop::Acrylic => WindowBackgroundAppearance::Blurred,
-        Backdrop::Solid if opacity < 100 => WindowBackgroundAppearance::Transparent,
-        Backdrop::Solid => WindowBackgroundAppearance::Opaque,
+        // `Acrylic` is a legacy 0.4.0 value normalized to `Solid` by `Settings::sanitize`.
+        Backdrop::Acrylic | Backdrop::Solid => WindowBackgroundAppearance::Opaque,
     }
 }
 
 impl Palette {
     #[cfg(test)]
     pub fn new(dark: bool, mica: bool, accent_setting: &str) -> Self {
-        Self::custom(dark, mica, accent_setting, ThemePreset::Default, 100)
+        Self::custom(dark, mica, accent_setting, ThemePreset::Default)
     }
 
     pub fn from_settings(dark: bool, settings: &Settings) -> Self {
         Self::custom(
             dark,
-            settings.backdrop != Backdrop::Solid,
-            settings.accent_for(dark),
+            settings.backdrop == Backdrop::Mica,
+            &settings.accent_color,
             settings.theme_preset,
-            settings.background_opacity,
         )
     }
 
@@ -57,11 +55,9 @@ impl Palette {
         translucent: bool,
         accent_setting: &str,
         preset: ThemePreset,
-        opacity: u8,
     ) -> Self {
         let (accent, accent_hover, accent_text) = accent_colors(dark, accent_setting);
-        let factor = opacity.clamp(50, 100) as f32 / 100.0;
-        let mut palette = if preset == ThemePreset::Default {
+        if preset == ThemePreset::Default {
             match (dark, translucent) {
                 (true, true) => Self {
                     dark,
@@ -288,19 +284,7 @@ impl Palette {
                 danger_bg,
                 scrollbar_thumb,
             }
-        };
-        if factor < 0.999 {
-            for color in [
-                &mut palette.app_bg,
-                &mut palette.card,
-                &mut palette.card_hover,
-                &mut palette.card_active,
-                &mut palette.input,
-            ] {
-                color.a = (color.a * factor).clamp(0.0, 1.0);
-            }
         }
-        palette
     }
 
     pub fn tag_color(&self, name: &str) -> Hsla {
@@ -603,63 +587,47 @@ mod tests {
     }
 
     #[test]
-    fn theme_presets_change_surfaces_and_opacity_scales_background_alpha() {
-        let default_dark = Palette::custom(true, false, "", ThemePreset::Default, 100);
+    fn theme_presets_change_surfaces() {
+        let default_dark = Palette::custom(true, false, "", ThemePreset::Default);
         for preset in [ThemePreset::Nord, ThemePreset::Warm, ThemePreset::Contrast] {
-            let palette = Palette::custom(true, false, "", preset, 100);
+            let palette = Palette::custom(true, false, "", preset);
             assert_ne!(
                 palette.app_bg, default_dark.app_bg,
                 "{preset:?} dark app_bg"
             );
             assert_ne!(palette.card, default_dark.card, "{preset:?} dark card");
-            let light = Palette::custom(false, false, "", preset, 100);
-            let default_light = Palette::custom(false, false, "", ThemePreset::Default, 100);
+            let light = Palette::custom(false, false, "", preset);
+            let default_light = Palette::custom(false, false, "", ThemePreset::Default);
             assert_ne!(
                 light.app_bg, default_light.app_bg,
                 "{preset:?} light app_bg"
             );
         }
-        let opaque = Palette::custom(true, false, "", ThemePreset::Default, 100);
-        let translucent = Palette::custom(true, false, "", ThemePreset::Default, 50);
-        assert!((opaque.app_bg.a - 1.0).abs() < 1e-4);
-        assert!((translucent.app_bg.a - 0.5).abs() < 0.02);
-        assert!((translucent.card.a - 0.5).abs() < 0.02);
-        assert_eq!(translucent.elevated, opaque.elevated);
     }
 
     #[test]
-    fn window_background_appearance_matches_backdrop_and_opacity() {
+    fn window_background_appearance_matches_backdrop() {
         use gpui::WindowBackgroundAppearance;
         assert_eq!(
-            window_background_appearance(Backdrop::Mica, 100),
+            window_background_appearance(Backdrop::Mica),
             WindowBackgroundAppearance::MicaBackdrop
         );
         assert_eq!(
-            window_background_appearance(Backdrop::Acrylic, 100),
-            WindowBackgroundAppearance::Blurred
-        );
-        assert_eq!(
-            window_background_appearance(Backdrop::Solid, 100),
+            window_background_appearance(Backdrop::Solid),
             WindowBackgroundAppearance::Opaque
         );
         assert_eq!(
-            window_background_appearance(Backdrop::Solid, 80),
-            WindowBackgroundAppearance::Transparent
+            window_background_appearance(Backdrop::Acrylic),
+            WindowBackgroundAppearance::Opaque
         );
-    }
-
-    #[test]
-    fn separate_accent_setting_selects_light_override_only_when_enabled() {
         let mut settings = Settings {
-            accent_color: "#112233".to_string(),
-            accent_color_light: "#445566".to_string(),
+            backdrop: Backdrop::Acrylic,
             ..Settings::default()
         };
-        assert_eq!(settings.accent_for(true), "#112233");
-        assert_eq!(settings.accent_for(false), "#112233");
-        settings.separate_accents = true;
-        assert_eq!(settings.accent_for(true), "#112233");
-        assert_eq!(settings.accent_for(false), "#445566");
+        settings.sanitize();
+        assert_eq!(settings.backdrop, Backdrop::Solid);
+        let palette = Palette::from_settings(true, &settings);
+        assert_eq!(palette.app_bg, Palette::new(true, false, "").app_bg);
     }
 
     #[test]

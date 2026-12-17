@@ -42,10 +42,8 @@ fn main() {
             {
                 store.warnings.push(error);
             }
-            let window_background = crate::theme::window_background_appearance(
-                store.data.settings.backdrop,
-                store.data.settings.background_opacity,
-            );
+            let window_background =
+                crate::theme::window_background_appearance(store.data.settings.backdrop);
 
             let saved = &store.data.settings.window_bounds;
             let compact = saved.compact;

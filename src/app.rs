@@ -69,6 +69,13 @@ enum SettingsTab {
     System,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GeneralSection {
+    Appearance,
+    Tasks,
+    Reminders,
+}
+
 struct TagDraft {
     tag_id: Option<Uuid>,
     name: Entity<InputState>,
@@ -250,13 +257,6 @@ impl RecurrenceKind {
             (RecurrenceKind::EveryN, Lang::Ru) => "Каждые N",
         }
     }
-}
-
-#[derive(Clone)]
-struct PendingAccent {
-    /// Whether the pending value belongs to the dark/shared accent slot.
-    dark: bool,
-    color: String,
 }
 
 struct PostponeState {
@@ -666,8 +666,7 @@ pub struct DayLedgeApp {
     shortcut_input: Entity<InputState>,
     accent_picker: Entity<ColorPickerState>,
     system_accent: Option<String>,
-    pending_accent: Option<PendingAccent>,
-    accent_edit_dark: bool,
+    pending_accent: Option<String>,
     accent_save_generation: u64,
     day_start_select: Entity<SelectState<SearchableVec<String>>>,
     quiet_start_select: Entity<SelectState<SearchableVec<String>>>,
@@ -682,6 +681,7 @@ pub struct DayLedgeApp {
     drag_pointer_y: f32,
     settings_open: bool,
     settings_tab: SettingsTab,
+    settings_section: GeneralSection,
     tag_draft: Option<TagDraft>,
     editor: Option<EditorState>,
     quick_today: Entity<InputState>,
@@ -937,7 +937,7 @@ impl DayLedgeApp {
 
         let accent_picker_color = hex_color(&effective_accent_hex(
             dark,
-            store.data.settings.accent_for(dark),
+            &store.data.settings.accent_color,
         ));
         let accent_picker =
             cx.new(|cx| ColorPickerState::new(window, cx).default_value(accent_picker_color));
@@ -1276,7 +1276,6 @@ impl DayLedgeApp {
             accent_picker,
             system_accent,
             pending_accent: None,
-            accent_edit_dark: dark,
             accent_save_generation: 0,
             day_start_select,
             quiet_start_select,
@@ -1291,6 +1290,7 @@ impl DayLedgeApp {
             drag_pointer_y: 0.0,
             settings_open: false,
             settings_tab: SettingsTab::General,
+            settings_section: GeneralSection::Appearance,
             tag_draft: None,
             editor: None,
             quick_today,
@@ -1323,9 +1323,6 @@ impl DayLedgeApp {
             return;
         }
         self.dark = dark;
-        if self.store().settings().separate_accents {
-            self.accent_edit_dark = self.dark;
-        }
         Theme::change(
             if dark {
                 ThemeMode::Dark
@@ -2982,9 +2979,6 @@ impl DayLedgeApp {
             return;
         }
         self.dark = resolve_dark(theme, window);
-        if self.store().settings().separate_accents {
-            self.accent_edit_dark = self.dark;
-        }
         Theme::change(
             if self.dark {
                 ThemeMode::Dark
@@ -3017,7 +3011,6 @@ impl DayLedgeApp {
         }
         self.previous_focus = window.focused(cx);
         self.settings_open = true;
-        self.settings_tab = SettingsTab::General;
         self.tag_draft = None;
         self.error = None;
         self.flush_pending_accent();
@@ -3028,7 +3021,6 @@ impl DayLedgeApp {
         self.shortcut_input.update(cx, |state, cx| {
             state.set_value(shortcut, window, cx);
         });
-        self.accent_edit_dark = self.dark;
         self.sync_active_accent_picker(window, cx);
         window.focus(&self.overlay_focus, cx);
         cx.notify();
@@ -3091,7 +3083,6 @@ impl DayLedgeApp {
             self.restore_focus(window, cx);
         }
         self.settings_open = false;
-        self.settings_tab = SettingsTab::General;
         self.tag_draft = None;
         if self.context_menu.take().is_some() {
             self.restore_focus(window, cx);
@@ -3297,32 +3288,6 @@ impl DayLedgeApp {
         self.system_accent = crate::win32::system_accent_color();
     }
 
-    fn picker_theme_dark(&self) -> bool {
-        if self.store().settings().separate_accents {
-            self.accent_edit_dark
-        } else {
-            self.dark
-        }
-    }
-
-    fn storage_accent_dark(&self) -> bool {
-        if self.store().settings().separate_accents {
-            self.accent_edit_dark
-        } else {
-            true
-        }
-    }
-
-    fn stored_accent_for(&self, slot_dark: bool) -> String {
-        let store = self.store();
-        let settings = store.settings();
-        if slot_dark || !settings.separate_accents {
-            settings.accent_color.clone()
-        } else {
-            settings.accent_color_light.clone()
-        }
-    }
-
     fn cancel_pending_accent(&mut self) {
         self.accent_save_generation = self.accent_save_generation.wrapping_add(1);
         self.pending_accent = None;
@@ -3330,12 +3295,10 @@ impl DayLedgeApp {
 
     fn flush_pending_accent(&mut self) -> bool {
         self.accent_save_generation = self.accent_save_generation.wrapping_add(1);
-        let Some(pending) = self.pending_accent.take() else {
+        let Some(color) = self.pending_accent.take() else {
             return false;
         };
-        let result = self
-            .store()
-            .set_accent_color_for(pending.dark, pending.color);
+        let result = self.store().set_accent_color(color);
         if let Err(error) = result {
             self.error = Some(self.localize_error(&error));
             true
@@ -3347,20 +3310,12 @@ impl DayLedgeApp {
     fn current_palette(&self) -> Palette {
         let store = self.store();
         let settings = store.settings();
-        let translucent = settings.backdrop != Backdrop::Solid;
-        let accent = match &self.pending_accent {
-            Some(pending) if !settings.separate_accents || pending.dark == self.dark => {
-                pending.color.clone()
-            }
-            _ => settings.accent_for(self.dark).to_string(),
-        };
-        Palette::custom(
-            self.dark,
-            translucent,
-            &accent,
-            settings.theme_preset,
-            settings.background_opacity,
-        )
+        let translucent = settings.backdrop == Backdrop::Mica;
+        let accent = self
+            .pending_accent
+            .clone()
+            .unwrap_or_else(|| settings.accent_color.clone());
+        Palette::custom(self.dark, translucent, &accent, settings.theme_preset)
     }
 
     fn sync_component_theme(&self, cx: &mut Context<Self>) {
@@ -3404,62 +3359,22 @@ impl DayLedgeApp {
     }
 
     fn sync_active_accent_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let theme_dark = self.picker_theme_dark();
-        let slot_dark = self.storage_accent_dark();
-        let stored = self.stored_accent_for(slot_dark);
-        self.sync_accent_picker_for(theme_dark, &stored, window, cx);
-    }
-
-    fn set_accent_edit_target(&mut self, dark: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.accent_edit_dark == dark {
-            return;
-        }
-        let had_error = self.flush_pending_accent();
-        self.accent_edit_dark = dark;
-        self.sync_active_accent_picker(window, cx);
-        if !had_error {
-            self.error = None;
-        }
-        cx.notify();
-    }
-
-    fn set_separate_accents(&mut self, enabled: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let had_error = self.flush_pending_accent();
-        let result = self
-            .store()
-            .update_settings(|settings| settings.separate_accents = enabled);
-        match result {
-            Ok(()) => {
-                self.accent_edit_dark = self.dark;
-                if !had_error {
-                    self.error = None;
-                }
-                self.sync_component_theme(cx);
-                self.sync_active_accent_picker(window, cx);
-            }
-            Err(error) => {
-                self.error = Some(self.localize_error(&error));
-            }
-        }
-        cx.notify();
+        let stored = self.store().settings().accent_color.clone();
+        self.sync_accent_picker_for(self.dark, &stored, window, cx);
     }
 
     fn set_accent_color(&mut self, color: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel_pending_accent();
-        let slot_dark = self.storage_accent_dark();
-        let theme_dark = self.picker_theme_dark();
-        let result = self
-            .store()
-            .set_accent_color_for(slot_dark, color.to_string());
+        let result = self.store().set_accent_color(color.to_string());
         if let Err(error) = result {
             self.error = Some(self.localize_error(&error));
-            let stored = self.stored_accent_for(slot_dark);
-            self.sync_accent_picker_for(theme_dark, &stored, window, cx);
+            let stored = self.store().settings().accent_color.clone();
+            self.sync_accent_picker_for(self.dark, &stored, window, cx);
             cx.notify();
             return;
         }
-        let stored = self.stored_accent_for(slot_dark);
-        self.sync_accent_picker_for(theme_dark, &stored, window, cx);
+        let stored = self.store().settings().accent_color.clone();
+        self.sync_accent_picker_for(self.dark, &stored, window, cx);
         self.sync_component_theme(cx);
         self.error = None;
         cx.notify();
@@ -3471,23 +3386,16 @@ impl DayLedgeApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let slot_dark = self.storage_accent_dark();
-        let theme_dark = self.picker_theme_dark();
         let hex = hsla_to_hex_rgb(color);
         let current = match &self.pending_accent {
-            Some(pending) if pending.dark == slot_dark => pending.color.clone(),
-            _ => {
-                let stored = self.stored_accent_for(slot_dark);
-                effective_accent_hex(theme_dark, &stored).to_ascii_lowercase()
-            }
+            Some(pending) => pending.clone(),
+            None => effective_accent_hex(self.dark, &self.store().settings().accent_color)
+                .to_ascii_lowercase(),
         };
         if hex == current {
             return;
         }
-        self.pending_accent = Some(PendingAccent {
-            dark: slot_dark,
-            color: hex.clone(),
-        });
+        self.pending_accent = Some(hex.clone());
         self.sync_component_theme(cx);
         let generation = self.accent_save_generation.wrapping_add(1);
         self.accent_save_generation = generation;
@@ -3501,13 +3409,12 @@ impl DayLedgeApp {
                     return;
                 }
                 this.pending_accent = None;
-                let slot_dark = this.storage_accent_dark();
-                let theme_dark = this.picker_theme_dark();
-                let result = this.store().set_accent_color_for(slot_dark, hex);
+                let result = this.store().set_accent_color(hex);
                 if let Err(error) = result {
-                    this.error = Some(this.localize_error(&error));
-                    let stored = this.stored_accent_for(slot_dark);
-                    this.sync_accent_picker_for(theme_dark, &stored, window, cx);
+                    let message = this.localize_error(&error);
+                    this.error = Some(message);
+                    let stored = this.store().settings().accent_color.clone();
+                    this.sync_accent_picker_for(this.dark, &stored, window, cx);
                 }
                 this.sync_component_theme(cx);
                 cx.notify();
@@ -3918,39 +3825,9 @@ impl DayLedgeApp {
             cx.notify();
             return;
         }
-        let opacity = self.store().settings().background_opacity;
-        window.set_background_appearance(crate::theme::window_background_appearance(
-            backdrop, opacity,
-        ));
+        window.set_background_appearance(crate::theme::window_background_appearance(backdrop));
         self.sync_component_theme(cx);
         self.error = None;
-        cx.notify();
-    }
-
-    fn set_background_opacity(&mut self, opacity: u8, window: &mut Window, cx: &mut Context<Self>) {
-        let opacity = opacity.clamp(50, 100);
-        let result = self
-            .store()
-            .update_settings(|settings| settings.background_opacity = opacity);
-        match result {
-            Ok(()) => {
-                let (backdrop, stored) = {
-                    let store = self.store();
-                    (
-                        store.settings().backdrop,
-                        store.settings().background_opacity,
-                    )
-                };
-                window.set_background_appearance(crate::theme::window_background_appearance(
-                    backdrop, stored,
-                ));
-                self.sync_component_theme(cx);
-                self.error = None;
-            }
-            Err(error) => {
-                self.error = Some(self.localize_error(&error));
-            }
-        }
         cx.notify();
     }
 
@@ -7595,6 +7472,16 @@ impl DayLedgeApp {
             SettingsTab::System => self.render_settings_system(p, s, cx).into_any_element(),
         };
 
+        let scroll_key = match self.settings_tab {
+            SettingsTab::General => match self.settings_section {
+                GeneralSection::Appearance => "general-appearance",
+                GeneralSection::Tasks => "general-tasks",
+                GeneralSection::Reminders => "general-reminders",
+            },
+            SettingsTab::Window => "window",
+            SettingsTab::Tags => "tags",
+            SettingsTab::System => "system",
+        };
         let body = div()
             .flex_1()
             .min_h_0()
@@ -7604,7 +7491,7 @@ impl DayLedgeApp {
             .pt(px(2.))
             .pb(px(12.))
             .overflow_y_scrollbar()
-            .id("settings-scroll")
+            .id(format!("settings-scroll-{scroll_key}"))
             .child(content);
 
         div()
@@ -7694,27 +7581,11 @@ impl DayLedgeApp {
         let language = self.store().settings().language;
         let theme = self.store().settings().theme;
         let backdrop = self.store().settings().backdrop;
-        let separate_accents = self.store().settings().separate_accents;
-        let accent_edit_dark = self.accent_edit_dark;
         let theme_preset = self.store().settings().theme_preset;
-        let background_opacity = self.store().settings().background_opacity;
-        let stored_accent = if separate_accents && !accent_edit_dark {
-            self.store().settings().accent_color_light.clone()
-        } else {
-            self.store().settings().accent_color.clone()
-        };
-        let accent_color = match &self.pending_accent {
-            Some(pending)
-                if if separate_accents {
-                    pending.dark == accent_edit_dark
-                } else {
-                    true
-                } =>
-            {
-                pending.color.clone()
-            }
-            _ => stored_accent,
-        };
+        let accent_color = self
+            .pending_accent
+            .clone()
+            .unwrap_or_else(|| self.store().settings().accent_color.clone());
         let notifications = self.store().settings().notifications_enabled;
         let notification_sound = self.store().settings().notification_sound;
         let quiet_hours = self.store().settings().quiet_hours_enabled;
@@ -7928,7 +7799,7 @@ impl DayLedgeApp {
         ));
 
         let weak = cx.entity().downgrade();
-        let general_group = settings_group(p, false)
+        let general_group = settings_group(p, true)
             .child(settings_row(
                 setting_label(p, s.language),
                 segmented_group(p)
@@ -8044,60 +7915,8 @@ impl DayLedgeApp {
                     .flex()
                     .flex_col()
                     .gap(px(6.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.))
-                            .child(setting_label(
-                                p,
-                                if separate_accents {
-                                    if accent_edit_dark {
-                                        s.accent_dark
-                                    } else {
-                                        s.accent_light
-                                    }
-                                } else {
-                                    s.accent
-                                },
-                            ))
-                            .when(separate_accents, |el| {
-                                el.child(
-                                    segmented_group(p)
-                                        .child(segmented_button(
-                                            "accent-target-dark",
-                                            s.dark,
-                                            accent_edit_dark,
-                                            p,
-                                            cx.listener(|this, _, window, cx| {
-                                                this.set_accent_edit_target(true, window, cx)
-                                            }),
-                                        ))
-                                        .child(segmented_button(
-                                            "accent-target-light",
-                                            s.light,
-                                            !accent_edit_dark,
-                                            p,
-                                            cx.listener(|this, _, window, cx| {
-                                                this.set_accent_edit_target(false, window, cx)
-                                            }),
-                                        )),
-                                )
-                            }),
-                    )
-                    .child(accent_row)
-                    .child(settings_row(
-                        setting_label(p, s.separate_accents),
-                        setting_switch(
-                            "separate-accents-toggle",
-                            separate_accents,
-                            s.separate_accents,
-                            p,
-                            cx.entity().downgrade(),
-                            |this, next, window, cx| this.set_separate_accents(next, window, cx),
-                        ),
-                    )),
+                    .child(setting_label(p, s.accent))
+                    .child(accent_row),
             )
             .child(settings_row(
                 setting_label(p, s.material),
@@ -8112,15 +7931,6 @@ impl DayLedgeApp {
                         }),
                     ))
                     .child(segmented_button(
-                        "material-acrylic",
-                        s.acrylic,
-                        backdrop == Backdrop::Acrylic,
-                        p,
-                        cx.listener(|this, _, window, cx| {
-                            this.set_backdrop(Backdrop::Acrylic, window, cx);
-                        }),
-                    ))
-                    .child(segmented_button(
                         "material-solid",
                         s.solid,
                         backdrop == Backdrop::Solid,
@@ -8129,29 +7939,9 @@ impl DayLedgeApp {
                             this.set_backdrop(Backdrop::Solid, window, cx);
                         }),
                     )),
-            ))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(setting_label(p, s.background_opacity))
-                    .child(div().flex().flex_wrap().gap(px(4.)).children(
-                        [100u8, 90, 80, 70].into_iter().map(|opacity| {
-                            filter_pill_button(
-                                format!("background-opacity-{opacity}"),
-                                format!("{opacity}%"),
-                                background_opacity == opacity,
-                                p,
-                                cx.listener(move |this, _, window, cx| {
-                                    this.set_background_opacity(opacity, window, cx)
-                                }),
-                            )
-                        }),
-                    )),
-            );
+            ));
 
-        let format_group = settings_group(p, false)
+        let format_group = settings_group(p, true)
             .child(settings_row(
                 setting_label(p, s.time_format),
                 segmented_group(p)
@@ -8260,6 +8050,29 @@ impl DayLedgeApp {
                                 }),
                             )),
                     ),
+            )
+            .child(settings_row(
+                setting_label(p, s.day_start),
+                Select::new(&self.day_start_select)
+                    .w(px(78.))
+                    .h(px(28.))
+                    .px(px(8.))
+                    .py(px(4.))
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(p.border_strong)
+                    .bg(p.elevated)
+                    .text_color(p.text_primary)
+                    .text_size(px(11.5))
+                    .accessibility_label(s.day_start)
+                    .menu_max_h(px(240.)),
+            ))
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .line_height(relative(1.35))
+                    .text_color(p.text_tertiary)
+                    .child(s.day_start_hint),
             );
 
         let display_group = settings_group(p, false)
@@ -8274,49 +8087,61 @@ impl DayLedgeApp {
                             .flex()
                             .flex_wrap()
                             .gap(px(4.))
-                            .child(filter_pill_button(
-                                "sort-smart",
-                                s.sort_smart,
-                                sort_mode == SortMode::Smart,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.sort_mode = SortMode::Smart
-                                    })
-                                }),
+                            .child(with_tooltip(
+                                filter_pill_button(
+                                    "sort-smart",
+                                    s.sort_smart,
+                                    sort_mode == SortMode::Smart,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.sort_mode = SortMode::Smart
+                                        })
+                                    }),
+                                ),
+                                s.sort_smart_hint,
                             ))
-                            .child(filter_pill_button(
-                                "sort-manual",
-                                s.sort_manual,
-                                sort_mode == SortMode::Manual,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.sort_mode = SortMode::Manual
-                                    })
-                                }),
+                            .child(with_tooltip(
+                                filter_pill_button(
+                                    "sort-manual",
+                                    s.sort_manual,
+                                    sort_mode == SortMode::Manual,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.sort_mode = SortMode::Manual
+                                        })
+                                    }),
+                                ),
+                                s.sort_manual_hint,
                             ))
-                            .child(filter_pill_button(
-                                "sort-priority",
-                                s.sort_priority,
-                                sort_mode == SortMode::Priority,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.sort_mode = SortMode::Priority
-                                    })
-                                }),
+                            .child(with_tooltip(
+                                filter_pill_button(
+                                    "sort-priority",
+                                    s.sort_priority,
+                                    sort_mode == SortMode::Priority,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.sort_mode = SortMode::Priority
+                                        })
+                                    }),
+                                ),
+                                s.sort_priority_hint,
                             ))
-                            .child(filter_pill_button(
-                                "sort-time",
-                                s.sort_time,
-                                sort_mode == SortMode::Time,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.sort_mode = SortMode::Time
-                                    })
-                                }),
+                            .child(with_tooltip(
+                                filter_pill_button(
+                                    "sort-time",
+                                    s.sort_time,
+                                    sort_mode == SortMode::Time,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.sort_mode = SortMode::Time
+                                        })
+                                    }),
+                                ),
+                                s.sort_time_hint,
                             )),
                     ),
             )
@@ -8472,16 +8297,117 @@ impl DayLedgeApp {
                 )
             });
 
-        div()
+        let sections = div()
+            .id("settings-general-sections")
+            .role(Role::TabList)
+            .aria_label(s.settings_tab_general)
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap(px(3.))
+            .p(px(3.))
+            .mt(px(6.))
+            .rounded(px(5.))
+            .border_1()
+            .border_color(p.border_subtle)
+            .bg(p.card)
+            .child(self.general_section_button(
+                "general-section-appearance",
+                s.settings_section_appearance,
+                GeneralSection::Appearance,
+                p,
+                cx,
+            ))
+            .child(self.general_section_button(
+                "general-section-tasks",
+                s.settings_section_tasks,
+                GeneralSection::Tasks,
+                p,
+                cx,
+            ))
+            .child(self.general_section_button(
+                "general-section-reminders",
+                s.settings_section_reminders,
+                GeneralSection::Reminders,
+                p,
+                cx,
+            ));
+
+        let mut panel = div()
             .id("settings-panel-general")
             .role(Role::TabPanel)
             .aria_label(s.settings_tab_general)
             .flex()
             .flex_col()
-            .child(general_group)
-            .child(format_group)
-            .child(display_group)
-            .child(notifications_group)
+            .child(sections);
+        match self.settings_section {
+            GeneralSection::Appearance => {
+                panel = panel.child(general_group);
+            }
+            GeneralSection::Tasks => {
+                panel = panel.child(display_group).child(format_group);
+            }
+            GeneralSection::Reminders => {
+                panel = panel.child(notifications_group);
+            }
+        }
+        panel
+    }
+
+    fn general_section_button(
+        &self,
+        id: &'static str,
+        label: &'static str,
+        section: GeneralSection,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let active = self.settings_section == section;
+        div()
+            .id(id)
+            .role(Role::Tab)
+            .tab_index(0)
+            .focus_visible(move |style| style.border_color(p.accent))
+            .aria_selected(active)
+            .aria_label(label)
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .min_h(px(24.))
+            .px(px(4.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(if active {
+                p.accent.opacity(0.45)
+            } else {
+                rgba(0x00000000).into()
+            })
+            .bg(if active {
+                p.accent.opacity(0.12)
+            } else {
+                rgba(0x00000000).into()
+            })
+            .text_size(px(10.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if active { p.accent } else { p.text_secondary })
+            .cursor_pointer()
+            .hover(move |el| el.text_color(p.text_primary))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings_section = section;
+                this.error = None;
+                cx.notify();
+            }))
+            .child(
+                div()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_center()
+                    .child(label),
+            )
     }
 
     fn render_settings_window(
@@ -8519,14 +8445,6 @@ impl DayLedgeApp {
                         }),
                     )),
             ))
-            .child(
-                div()
-                    .text_size(px(11.))
-                    .line_height(relative(1.35))
-                    .text_color(p.text_tertiary)
-                    .child(s.window_mode_hint),
-            );
-        let controls_group = settings_group(p, false)
             .child(settings_row(
                 setting_label(p, s.pin),
                 setting_switch(
@@ -8538,22 +8456,13 @@ impl DayLedgeApp {
                     |this, next, _window, cx| this.set_pinned(next, cx),
                 ),
             ))
-            .child(settings_row(
-                setting_label(p, s.day_start),
-                Select::new(&self.day_start_select)
-                    .w(px(78.))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .rounded(px(4.))
-                    .border_1()
-                    .border_color(p.border_strong)
-                    .bg(p.elevated)
-                    .text_color(p.text_primary)
-                    .text_size(px(11.5))
-                    .accessibility_label(s.day_start)
-                    .menu_max_h(px(240.)),
-            ));
+            .child(
+                div()
+                    .text_size(px(11.))
+                    .line_height(relative(1.35))
+                    .text_color(p.text_tertiary)
+                    .child(s.window_mode_hint),
+            );
 
         let position_group = settings_group(p, false)
             .child(setting_label(p, s.window_position))
@@ -8765,9 +8674,18 @@ impl DayLedgeApp {
             .flex()
             .flex_col()
             .child(mode_group)
-            .child(controls_group)
             .child(position_group)
-            .child(pill_group)
+            .when(mode == WindowMode::Widget, |el| el.child(pill_group))
+            .when(mode == WindowMode::Standard, |el| {
+                el.child(
+                    div()
+                        .py_2()
+                        .text_size(px(11.))
+                        .line_height(relative(1.35))
+                        .text_color(p.text_tertiary)
+                        .child(s.pill_window_mode_hint),
+                )
+            })
             .child(close_group)
     }
 
@@ -9086,12 +9004,33 @@ impl DayLedgeApp {
         let check_updates = self.store().settings().check_updates;
         let has_warnings = !warnings.is_empty();
 
-        let shortcut_group = settings_group(p, false).child(settings_row(
-            setting_label(p, s.shortcut),
-            div()
-                .w(px(148.))
-                .child(compact_input(&self.shortcut_input, s.shortcut, p).w_full()),
-        ));
+        let shortcut_group = settings_group(p, false)
+            .child(setting_label(p, s.shortcut))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(compact_input(&self.shortcut_input, s.shortcut, p).w_full()),
+                    )
+                    .child(secondary_button(
+                        "shortcut-apply",
+                        s.apply,
+                        p,
+                        cx.listener(|this, _, _, cx| this.apply_shortcut(cx)),
+                    )),
+            )
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .line_height(relative(1.35))
+                    .text_color(p.text_tertiary)
+                    .child(s.shortcut_helper),
+            );
 
         let autostart_group = settings_group(p, false).child(settings_row(
             setting_label(p, s.autostart),
@@ -9158,7 +9097,7 @@ impl DayLedgeApp {
             ),
             None => (None, p.text_secondary, None),
         };
-        let updates_group = settings_group(p, !has_warnings)
+        let updates_group = settings_group(p, true)
             .child(
                 div()
                     .flex()
@@ -9211,48 +9150,45 @@ impl DayLedgeApp {
                     .child(format!("DayLedge {}", env!("CARGO_PKG_VERSION"))),
             ));
 
-        let mut panel = div()
+        let warnings_group = has_warnings.then(|| {
+            settings_group(p, false)
+                .id("settings-warnings")
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(5.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(p.danger)
+                        .child(
+                            Icon::new(IconName::TriangleAlert)
+                                .size(px(13.))
+                                .text_color(p.danger),
+                        )
+                        .child(s.warnings),
+                )
+                .children(warnings.into_iter().map(|warning| {
+                    let warning = self.localize_warning(&warning);
+                    div()
+                        .text_size(px(10.5))
+                        .line_height(relative(1.45))
+                        .text_color(p.text_secondary)
+                        .child(warning)
+                }))
+        });
+
+        div()
             .id("settings-panel-system")
             .role(Role::TabPanel)
             .aria_label(s.settings_tab_system)
             .flex()
             .flex_col()
+            .when_some(warnings_group, |el, group| el.child(group))
             .child(shortcut_group)
             .child(autostart_group)
             .child(folder_group)
-            .child(updates_group);
-
-        if has_warnings {
-            panel = panel.child(
-                settings_group(p, true)
-                    .id("settings-warnings")
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(p.danger)
-                            .child(
-                                Icon::new(IconName::TriangleAlert)
-                                    .size(px(13.))
-                                    .text_color(p.danger),
-                            )
-                            .child(s.warnings),
-                    )
-                    .children(warnings.into_iter().map(|warning| {
-                        let warning = self.localize_warning(&warning);
-                        div()
-                            .text_size(px(10.5))
-                            .line_height(relative(1.45))
-                            .text_color(p.text_secondary)
-                            .child(warning)
-                    })),
-            );
-        }
-
-        panel
+            .child(updates_group)
     }
 }
 
@@ -10117,7 +10053,7 @@ fn with_tooltip<E: gpui::StatefulInteractiveElement + 'static>(
     let label: gpui::SharedString = label.into();
     el.tooltip(move |window, cx| {
         let label = label.clone();
-        Tooltip::new(label).build(window, cx)
+        Tooltip::new(label).max_w(px(240.)).build(window, cx)
     })
 }
 
@@ -10127,7 +10063,7 @@ fn filter_pill_button(
     active: bool,
     p: Palette,
     on_click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
-) -> impl IntoElement {
+) -> gpui::Stateful<gpui::Div> {
     let label: gpui::SharedString = label.into();
     div()
         .id(id)
