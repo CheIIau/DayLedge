@@ -426,7 +426,7 @@ pub fn ensure_data_dir(paths: &StoragePaths) -> Result<PathBuf, String> {
 mod tests {
     use super::*;
     use crate::domain::models::{
-        AppData, Language, Priority, RecurrenceRule, Settings, Tag, Task, WindowMode,
+        AppData, Backdrop, Language, Priority, RecurrenceRule, Settings, Tag, Task, WindowMode,
     };
     use chrono::NaiveDate;
     use std::collections::HashMap;
@@ -517,6 +517,43 @@ mod tests {
         assert_eq!(loaded.source, LoadSource::Primary);
         assert_eq!(loaded.data.schema_version, SCHEMA_VERSION);
         assert!(loaded.data.tags.iter().any(|tag| tag.name == "Дом"));
+    }
+
+    #[test]
+    fn legacy_04_appearance_settings_migrate_on_load_and_save() {
+        let (_dir, paths) = temp_paths();
+        fs::create_dir_all(&paths.data_dir).expect("dir");
+        fs::write(
+            paths.data_file(),
+            br##"{
+                "schema_version": 4,
+                "settings": {
+                    "separate_accents": true,
+                    "accent_color": "",
+                    "accent_color_light": "#4CC2FF",
+                    "background_opacity": 70,
+                    "backdrop": "acrylic"
+                },
+                "tasks": []
+            }"##,
+        )
+        .expect("write legacy 0.4.0");
+
+        let loaded = load(&paths);
+        assert_eq!(loaded.source, LoadSource::Primary);
+        assert!(loaded.warnings.is_empty());
+        assert_eq!(loaded.data.settings.backdrop, Backdrop::Solid);
+        assert_eq!(loaded.data.settings.accent_color, "#4cc2ff");
+        assert!(!loaded.data.settings.legacy_separate_accents);
+        assert!(loaded.data.settings.legacy_accent_color_light.is_empty());
+
+        save(&paths, &loaded.data).expect("save migrated");
+        let saved = fs::read_to_string(paths.data_file()).expect("saved json");
+        assert!(saved.contains("\"accent_color\": \"#4cc2ff\""));
+        assert!(saved.contains("\"backdrop\": \"solid\""));
+        assert!(!saved.contains("separate_accents"));
+        assert!(!saved.contains("accent_color_light"));
+        assert!(!saved.contains("background_opacity"));
     }
 
     #[test]

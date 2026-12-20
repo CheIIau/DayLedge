@@ -313,7 +313,35 @@ fn tick(
     repeat_next: &RepeatMap,
     last_tick: &mut DateTime<Local>,
 ) {
-    let now = Local::now();
+    tick_at(
+        Local::now(),
+        shared,
+        hwnd,
+        delivered_memory,
+        repeat_next,
+        last_tick,
+        send_reminder,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn tick_at(
+    now: DateTime<Local>,
+    shared: &SharedStore,
+    hwnd: isize,
+    delivered_memory: &mut HashSet<DeliveryKey>,
+    repeat_next: &RepeatMap,
+    last_tick: &mut DateTime<Local>,
+    mut deliver: impl FnMut(
+        &SharedStore,
+        isize,
+        Uuid,
+        &str,
+        NaiveTime,
+        NaiveDate,
+        RepeatMap,
+    ) -> Result<(), String>,
+) {
     let elapsed = (now - *last_tick).num_seconds().max(0) as u64;
     let lookback = reminder_lookback(elapsed);
     let (day_changed, today, due, suppressed, repeat_due, repeat_interval) = {
@@ -394,7 +422,7 @@ fn tick(
     // fails, the in-memory set still prevents a 20-second retry storm this session.
     let mut delivered = Vec::new();
     for reminder in &due {
-        match send_reminder(
+        match deliver(
             shared,
             hwnd,
             reminder.task_id,
@@ -426,7 +454,7 @@ fn tick(
         }
     }
     for (key, reminder) in &repeat_due {
-        match send_reminder(
+        match deliver(
             shared,
             hwnd,
             reminder.task_id,
@@ -1170,6 +1198,210 @@ mod tests {
             chrono::Duration::hours(12)
         );
         assert_eq!(reminder_lookback(24 * 60 * 60), chrono::Duration::hours(12));
+    }
+
+    fn local_today_at(hour: u32, minute: u32) -> DateTime<Local> {
+        let date = Local::now().date_naive();
+        date.and_hms_opt(hour, minute, 0)
+            .expect("local time")
+            .and_local_timezone(Local)
+            .single()
+            .expect("unambiguous local time")
+    }
+
+    #[test]
+    fn tick_delivers_once_repeats_and_stops_after_completion() {
+        let now = local_today_at(10, 0);
+        let today = logical_date(now, 0);
+        let reminder_time = NaiveTime::from_hms_opt(10, 0, 0).expect("time");
+        let task = Task::new(
+            "Reminder",
+            RecurrenceRule::Daily,
+            today,
+            Some(reminder_time),
+            0,
+        );
+        let task_id = task.id;
+        let mut data = AppData::default();
+        data.settings.reminder_repeat_minutes = 5;
+        data.tasks.push(task);
+        let (_dir, shared) = shared_store(data);
+        let repeat_next: RepeatMap = Arc::new(Mutex::new(HashMap::new()));
+        let mut delivered_memory = HashSet::new();
+        let mut last_tick = now - chrono::Duration::seconds(20);
+        let mut calls: Vec<(Uuid, NaiveDate, NaiveTime)> = Vec::new();
+
+        tick_at(
+            now,
+            &shared,
+            0,
+            &mut delivered_memory,
+            &repeat_next,
+            &mut last_tick,
+            |_, _, task_id, _, time, date, _| {
+                calls.push((task_id, date, time));
+                Ok(())
+            },
+        );
+        assert_eq!(calls, vec![(task_id, today, reminder_time)]);
+        assert!(delivered_memory.contains(&(today, task_id, reminder_time)));
+        assert!(
+            shared
+                .lock()
+                .data
+                .fired_reminders
+                .get(&today)
+                .is_some_and(|fired| fired.contains(&task_id))
+        );
+        let key = (today, task_id, reminder_time);
+        assert!(lock_repeats(&repeat_next).contains_key(&key));
+
+        calls.clear();
+        tick_at(
+            now + chrono::Duration::minutes(1),
+            &shared,
+            0,
+            &mut delivered_memory,
+            &repeat_next,
+            &mut last_tick,
+            |_, _, task_id, _, time, date, _| {
+                calls.push((task_id, date, time));
+                Ok(())
+            },
+        );
+        assert!(calls.is_empty(), "repeat waits for its interval");
+
+        calls.clear();
+        tick_at(
+            now + chrono::Duration::minutes(6),
+            &shared,
+            0,
+            &mut delivered_memory,
+            &repeat_next,
+            &mut last_tick,
+            |_, _, task_id, _, time, date, _| {
+                calls.push((task_id, date, time));
+                Ok(())
+            },
+        );
+        assert_eq!(calls, vec![(task_id, today, reminder_time)]);
+        assert!(lock_repeats(&repeat_next).contains_key(&key));
+
+        {
+            let mut store = shared.lock();
+            store
+                .mutate(|data| {
+                    engine::set_recurring_completed(data, task_id, today, true);
+                    Ok(())
+                })
+                .expect("complete task");
+        }
+        calls.clear();
+        tick_at(
+            now + chrono::Duration::minutes(12),
+            &shared,
+            0,
+            &mut delivered_memory,
+            &repeat_next,
+            &mut last_tick,
+            |_, _, task_id, _, time, date, _| {
+                calls.push((task_id, date, time));
+                Ok(())
+            },
+        );
+        assert!(calls.is_empty());
+        assert!(!lock_repeats(&repeat_next).contains_key(&key));
+    }
+
+    #[test]
+    fn tick_suppresses_due_reminders_during_quiet_hours() {
+        let now = local_today_at(10, 0);
+        let today = logical_date(now, 0);
+        let reminder_time = NaiveTime::from_hms_opt(10, 0, 0).expect("time");
+        let task = Task::new(
+            "Quiet",
+            RecurrenceRule::Daily,
+            today,
+            Some(reminder_time),
+            0,
+        );
+        let task_id = task.id;
+        let mut data = AppData::default();
+        data.settings.quiet_hours_enabled = true;
+        data.settings.quiet_hours_start = 9;
+        data.settings.quiet_hours_end = 11;
+        data.tasks.push(task);
+        let (_dir, shared) = shared_store(data);
+        let repeat_next: RepeatMap = Arc::new(Mutex::new(HashMap::new()));
+        let mut delivered_memory = HashSet::new();
+        let mut last_tick = now - chrono::Duration::seconds(20);
+        let mut calls = 0;
+
+        tick_at(
+            now,
+            &shared,
+            0,
+            &mut delivered_memory,
+            &repeat_next,
+            &mut last_tick,
+            |_, _, _, _, _, _, _| {
+                calls += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(calls, 0);
+        assert!(delivered_memory.contains(&(today, task_id, reminder_time)));
+        assert!(
+            shared
+                .lock()
+                .data
+                .fired_reminders
+                .get(&today)
+                .is_some_and(|fired| fired.contains(&task_id))
+        );
+        assert!(lock_repeats(&repeat_next).is_empty());
+    }
+
+    #[test]
+    fn tick_clears_pending_repeats_when_notifications_are_disabled() {
+        let now = local_today_at(10, 0);
+        let today = logical_date(now, 0);
+        let reminder_time = NaiveTime::from_hms_opt(10, 0, 0).expect("time");
+        let task = Task::new(
+            "Disabled",
+            RecurrenceRule::Daily,
+            today,
+            Some(reminder_time),
+            0,
+        );
+        let task_id = task.id;
+        let mut data = AppData::default();
+        data.settings.notifications_enabled = false;
+        data.tasks.push(task);
+        let (_dir, shared) = shared_store(data);
+        let repeat_next: RepeatMap = Arc::new(Mutex::new(HashMap::new()));
+        lock_repeats(&repeat_next).insert(
+            (today, task_id, reminder_time),
+            now - chrono::Duration::minutes(1),
+        );
+        let mut delivered_memory = HashSet::new();
+        let mut last_tick = now - chrono::Duration::seconds(20);
+        let mut calls = 0;
+
+        tick_at(
+            now,
+            &shared,
+            0,
+            &mut delivered_memory,
+            &repeat_next,
+            &mut last_tick,
+            |_, _, _, _, _, _, _| {
+                calls += 1;
+                Ok(())
+            },
+        );
+        assert_eq!(calls, 0);
+        assert!(lock_repeats(&repeat_next).is_empty());
     }
 
     #[test]

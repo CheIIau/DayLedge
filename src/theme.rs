@@ -628,6 +628,14 @@ mod tests {
         assert_eq!(settings.backdrop, Backdrop::Solid);
         let palette = Palette::from_settings(true, &settings);
         assert_eq!(palette.app_bg, Palette::new(true, false, "").app_bg);
+
+        let mica = Settings {
+            backdrop: Backdrop::Mica,
+            ..Settings::default()
+        };
+        let mica_palette = Palette::from_settings(true, &mica);
+        assert_eq!(mica_palette.app_bg, Palette::new(true, true, "").app_bg);
+        assert_ne!(mica_palette.app_bg, Palette::new(true, false, "").app_bg);
     }
 
     #[test]

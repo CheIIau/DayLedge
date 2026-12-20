@@ -1,7 +1,7 @@
-use crate::domain::engine::{self, day_view_at, logical_date, month_view};
+use crate::domain::engine::{self, day_view_at, logical_date};
 use crate::domain::models::{
-    AppData, Backdrop, DayView, Language, MonthView, RecurrenceRule, Settings, Tag, Task,
-    TaskInput, ThemeSetting, WindowMode, normalize_accent_color,
+    AppData, Backdrop, DayView, Language, RecurrenceRule, Settings, Tag, Task, TaskInput,
+    ThemeSetting, WindowMode, normalize_accent_color,
 };
 use crate::storage::{self, LoadSource, StoragePaths};
 use chrono::{Local, NaiveDate};
@@ -125,10 +125,6 @@ impl Store {
 
     pub fn tomorrow(&self) -> NaiveDate {
         self.today.succ_opt().unwrap_or(self.today)
-    }
-
-    pub fn month(&self, year: i32, month: u32) -> MonthView {
-        month_view(&self.data, year, month)
     }
 
     pub fn all_tasks(&self) -> Vec<Task> {
@@ -495,6 +491,11 @@ impl Store {
     }
 
     pub fn set_backdrop(&mut self, backdrop: Backdrop) -> Result<(), String> {
+        let backdrop = if backdrop == Backdrop::Acrylic {
+            Backdrop::Solid
+        } else {
+            backdrop
+        };
         self.mutate(|data| {
             data.settings.backdrop = backdrop;
             Ok(())
@@ -1781,7 +1782,13 @@ mod tests {
         assert_eq!(store.data.settings.language, Language::Ru);
         store.set_theme(ThemeSetting::Dark).expect("theme");
         assert_eq!(store.data.settings.theme, ThemeSetting::Dark);
+        store.set_backdrop(Backdrop::Mica).expect("mica");
+        assert_eq!(store.data.settings.backdrop, Backdrop::Mica);
         store.set_backdrop(Backdrop::Solid).expect("backdrop");
+        assert_eq!(store.data.settings.backdrop, Backdrop::Solid);
+        store
+            .set_backdrop(Backdrop::Acrylic)
+            .expect("legacy acrylic");
         assert_eq!(store.data.settings.backdrop, Backdrop::Solid);
         store.set_always_on_top(false).expect("always on top");
         assert!(!store.data.settings.always_on_top);

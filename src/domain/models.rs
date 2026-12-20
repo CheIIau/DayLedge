@@ -318,7 +318,6 @@ pub struct Settings {
     pub date_format: DateFormat,
     pub sort_mode: SortMode,
     pub hide_completed: bool,
-    pub hide_archived: bool,
     pub hide_notes: bool,
     pub pill_content: PillContent,
     pub pill_size: PillSize,
@@ -332,6 +331,13 @@ pub struct Settings {
     pub remind_before_minutes: u16,
     pub theme_preset: ThemePreset,
     pub check_updates: bool,
+    /// Legacy 0.4.0 separate-accent fields, read only to migrate older files.
+    #[doc(hidden)]
+    #[serde(rename = "separate_accents", default, skip_serializing)]
+    pub legacy_separate_accents: bool,
+    #[doc(hidden)]
+    #[serde(rename = "accent_color_light", default, skip_serializing)]
+    pub legacy_accent_color_light: String,
 }
 
 impl Default for Settings {
@@ -354,7 +360,6 @@ impl Default for Settings {
             date_format: DateFormat::Locale,
             sort_mode: SortMode::Smart,
             hide_completed: false,
-            hide_archived: false,
             hide_notes: false,
             pill_content: PillContent::Progress,
             pill_size: PillSize::Small,
@@ -368,6 +373,8 @@ impl Default for Settings {
             remind_before_minutes: 0,
             theme_preset: ThemePreset::Default,
             check_updates: true,
+            legacy_separate_accents: false,
+            legacy_accent_color_light: String::new(),
         }
     }
 }
@@ -382,6 +389,15 @@ impl Settings {
             self.global_shortcut = "Ctrl+Alt+T".to_string();
         }
         self.accent_color = normalize_accent_color(&self.accent_color);
+        let legacy_light = normalize_accent_color(&self.legacy_accent_color_light);
+        let migrate_light = self.legacy_separate_accents
+            && !legacy_light.is_empty()
+            && (self.accent_color.is_empty() || self.theme == ThemeSetting::Light);
+        self.legacy_separate_accents = false;
+        self.legacy_accent_color_light.clear();
+        if migrate_light {
+            self.accent_color = legacy_light;
+        }
         self.quiet_hours_start = self.quiet_hours_start.min(23);
         self.quiet_hours_end = self.quiet_hours_end.min(23);
         self.reminder_repeat_minutes = self.reminder_repeat_minutes.min(240);
@@ -449,7 +465,6 @@ pub struct SettingsPatch {
     pub date_format: Option<DateFormat>,
     pub sort_mode: Option<SortMode>,
     pub hide_completed: Option<bool>,
-    pub hide_archived: Option<bool>,
     pub hide_notes: Option<bool>,
     pub pill_content: Option<PillContent>,
     pub pill_size: Option<PillSize>,
@@ -484,7 +499,11 @@ impl SettingsPatch {
             settings.skip_taskbar_in_widget = value;
         }
         if let Some(value) = self.backdrop {
-            settings.backdrop = value;
+            settings.backdrop = if value == Backdrop::Acrylic {
+                Backdrop::Solid
+            } else {
+                value
+            };
         }
         if let Some(value) = self.day_start_hour {
             settings.day_start_hour = value;
@@ -515,9 +534,6 @@ impl SettingsPatch {
         }
         if let Some(value) = self.hide_completed {
             settings.hide_completed = value;
-        }
-        if let Some(value) = self.hide_archived {
-            settings.hide_archived = value;
         }
         if let Some(value) = self.hide_notes {
             settings.hide_notes = value;
@@ -1093,10 +1109,90 @@ mod tests {
         .expect("legacy settings");
         settings.sanitize();
         assert_eq!(settings.backdrop, Backdrop::Solid);
+        assert_eq!(settings.accent_color, "#112233");
         let reserialized = serde_json::to_value(&settings).expect("serialize");
         assert!(reserialized.get("background_opacity").is_none());
         assert!(reserialized.get("separate_accents").is_none());
         assert!(reserialized.get("accent_color_light").is_none());
+    }
+
+    #[test]
+    fn legacy_light_accent_migrates_only_when_shared_accent_is_empty() {
+        let mut light_only: Settings = serde_json::from_str(
+            r##"{ "separate_accents": true, "accent_color": "", "accent_color_light": " #4CC2FF " }"##,
+        )
+        .expect("light-only settings");
+        light_only.sanitize();
+        assert_eq!(light_only.accent_color, "#4cc2ff");
+        assert!(!light_only.legacy_separate_accents);
+        assert!(light_only.legacy_accent_color_light.is_empty());
+        let json = serde_json::to_value(&light_only).expect("serialize");
+        assert_eq!(
+            json.get("accent_color").and_then(serde_json::Value::as_str),
+            Some("#4cc2ff")
+        );
+        assert!(json.get("separate_accents").is_none());
+        assert!(json.get("accent_color_light").is_none());
+
+        let mut both: Settings = serde_json::from_str(
+            r##"{ "separate_accents": true, "accent_color": "#AABBCC", "accent_color_light": "#112233" }"##,
+        )
+        .expect("both accents");
+        both.sanitize();
+        assert_eq!(both.accent_color, "#aabbcc");
+
+        let mut light_theme: Settings = serde_json::from_str(
+            r##"{ "theme": "light", "separate_accents": true, "accent_color": "#AABBCC", "accent_color_light": "#112233" }"##,
+        )
+        .expect("both accents in light theme");
+        light_theme.sanitize();
+        assert_eq!(light_theme.accent_color, "#112233");
+
+        let mut disabled: Settings = serde_json::from_str(
+            r##"{ "separate_accents": false, "accent_color": "", "accent_color_light": "#112233" }"##,
+        )
+        .expect("disabled separate accents");
+        disabled.sanitize();
+        assert_eq!(disabled.accent_color, "");
+
+        let mut invalid: Settings = serde_json::from_str(
+            r##"{ "separate_accents": true, "accent_color": "", "accent_color_light": "red" }"##,
+        )
+        .expect("invalid light accent");
+        invalid.sanitize();
+        assert_eq!(invalid.accent_color, "");
+    }
+
+    #[test]
+    fn legacy_light_accent_migration_is_idempotent_and_handles_invalid_dark() {
+        let mut settings: Settings = serde_json::from_str(
+            r##"{ "separate_accents": true, "accent_color": "not-a-color", "accent_color_light": "#4CC2FF" }"##,
+        )
+        .expect("legacy accents");
+        settings.sanitize();
+        assert_eq!(settings.accent_color, "#4cc2ff");
+        settings.sanitize();
+        assert_eq!(settings.accent_color, "#4cc2ff");
+        assert!(!settings.legacy_separate_accents);
+        assert!(settings.legacy_accent_color_light.is_empty());
+        let json = serde_json::to_value(&settings).expect("serialize");
+        assert_eq!(
+            json.get("accent_color").and_then(serde_json::Value::as_str),
+            Some("#4cc2ff")
+        );
+        assert!(json.get("separate_accents").is_none());
+        assert!(json.get("accent_color_light").is_none());
+    }
+
+    #[test]
+    fn settings_patch_normalizes_legacy_acrylic_backdrop() {
+        let mut settings = Settings::default();
+        SettingsPatch {
+            backdrop: Some(Backdrop::Acrylic),
+            ..SettingsPatch::default()
+        }
+        .apply_to(&mut settings);
+        assert_eq!(settings.backdrop, Backdrop::Solid);
     }
 
     #[test]

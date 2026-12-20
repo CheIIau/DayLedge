@@ -20,6 +20,12 @@ pub struct HabitStreak {
     pub completed_total: u32,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TagCount {
+    pub tag_id: Option<Uuid>,
+    pub completed: u32,
+}
+
 /// Number of completed occurrences per logical day, including one-off tasks.
 pub fn daily_counts(data: &AppData) -> BTreeMap<NaiveDate, u32> {
     let active: std::collections::HashSet<Uuid> = data
@@ -91,27 +97,61 @@ pub fn period_stats(
     end: NaiveDate,
     today: NaiveDate,
 ) -> PeriodStats {
+    period_stats_with_tags(data, start, end, today).0
+}
+
+/// Same as [`period_stats`], also returning completed occurrences grouped by tag.
+pub fn period_stats_with_tags(
+    data: &AppData,
+    start: NaiveDate,
+    end: NaiveDate,
+    today: NaiveDate,
+) -> (PeriodStats, Vec<TagCount>) {
     let end = end.min(today);
     if start > end {
-        return PeriodStats::default();
+        return (PeriodStats::default(), Vec::new());
     }
     let mut stats = PeriodStats::default();
+    let mut counts: std::collections::HashMap<Option<Uuid>, u32> = std::collections::HashMap::new();
     let mut date = start;
     while date <= end {
         let day = engine::day_view_at(data, date, date);
         stats.planned = stats.planned.saturating_add(day.total_count);
         stats.completed = stats.completed.saturating_add(day.completed_count);
+        for view in day.tasks.iter().filter(|view| view.completed) {
+            *counts.entry(view.task.tag_id).or_insert(0) += 1;
+        }
         let Some(next) = date.succ_opt() else {
             break;
         };
         date = next;
     }
-    stats
+    let mut result: Vec<TagCount> = counts
+        .into_iter()
+        .map(|(tag_id, completed)| TagCount { tag_id, completed })
+        .collect();
+    result.sort_by(|a, b| {
+        b.completed
+            .cmp(&a.completed)
+            .then_with(|| a.tag_id.cmp(&b.tag_id))
+    });
+    (stats, result)
 }
 
 /// Today's progress, matching the Today view counters (including overdue one-offs).
 pub fn today_stats(data: &AppData, today: NaiveDate) -> PeriodStats {
     period_stats(data, today, today, today)
+}
+
+/// Completed occurrences in `[start, end]`, grouped by the task's tag.
+#[cfg(test)]
+pub fn tag_counts(
+    data: &AppData,
+    start: NaiveDate,
+    end: NaiveDate,
+    today: NaiveDate,
+) -> Vec<TagCount> {
+    period_stats_with_tags(data, start, end, today).1
 }
 
 /// Start of the week containing `date`, honoring the configured first weekday.
@@ -380,6 +420,71 @@ mod tests {
         engine::set_recurring_skipped(&mut data, id, date(2026, 12, 13), true);
         let habits = habit_streaks(&data, date(2026, 12, 14), 5);
         assert_eq!(habits[0].current_streak, 3);
+    }
+
+    #[test]
+    fn tag_counts_group_completed_occurrences_without_future_or_archived_tasks() {
+        let tag_a = Uuid::from_u128(11);
+        let tag_b = Uuid::from_u128(22);
+        let mut daily = Task::new("Daily", RecurrenceRule::Daily, date(2026, 12, 1), None, 0);
+        daily.tag_id = Some(tag_a);
+        let daily_id = daily.id;
+        let mut once = Task::new(
+            "Once",
+            RecurrenceRule::Once {
+                date: Some(date(2026, 12, 10)),
+            },
+            date(2026, 12, 10),
+            None,
+            1,
+        );
+        once.tag_id = Some(tag_b);
+        let once_id = once.id;
+        let untagged = Task::new("Free", RecurrenceRule::Daily, date(2026, 12, 1), None, 2);
+        let untagged_id = untagged.id;
+        let mut archived = Task::new(
+            "Archived",
+            RecurrenceRule::Daily,
+            date(2026, 12, 1),
+            None,
+            3,
+        );
+        archived.tag_id = Some(tag_b);
+        archived.archived = true;
+        let archived_id = archived.id;
+        let mut data = AppData::default();
+        data.tasks.extend([daily, once, untagged, archived]);
+        set_recurring_completed(&mut data, daily_id, date(2026, 12, 10), true);
+        set_recurring_completed(&mut data, daily_id, date(2026, 12, 11), true);
+        set_recurring_completed(&mut data, daily_id, date(2026, 12, 25), true);
+        set_one_off_completed(&mut data, once_id, date(2026, 12, 10), true);
+        set_recurring_completed(&mut data, untagged_id, date(2026, 12, 10), true);
+        set_recurring_completed(&mut data, archived_id, date(2026, 12, 10), true);
+
+        let counts = tag_counts(
+            &data,
+            date(2026, 12, 1),
+            date(2026, 12, 31),
+            date(2026, 12, 20),
+        );
+        assert_eq!(
+            counts[0],
+            TagCount {
+                tag_id: Some(tag_a),
+                completed: 2
+            }
+        );
+        let untagged_count = counts
+            .iter()
+            .find(|entry| entry.tag_id.is_none())
+            .expect("untagged");
+        assert_eq!(untagged_count.completed, 1);
+        let tag_b_count = counts
+            .iter()
+            .find(|entry| entry.tag_id == Some(tag_b))
+            .expect("tag b");
+        assert_eq!(tag_b_count.completed, 1);
+        assert_eq!(counts.iter().map(|entry| entry.completed).sum::<u32>(), 4);
     }
 
     #[test]

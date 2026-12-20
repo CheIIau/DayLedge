@@ -183,6 +183,20 @@ enum TagFilter {
     Tag(Uuid),
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AllStatusFilter {
+    All,
+    Active,
+    Archived,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CalendarMarker {
+    Upcoming,
+    Pending,
+    Done,
+}
+
 struct ContextMenuState {
     task: Task,
     x: f32,
@@ -687,7 +701,8 @@ pub struct DayLedgeApp {
     quick_today: Entity<InputState>,
     quick_tomorrow: Entity<InputState>,
     all_search: Entity<InputState>,
-    all_active_only: bool,
+    all_status: AllStatusFilter,
+    all_important_only: bool,
     all_tag: TagFilter,
     selection: Vec<Uuid>,
     context_menu: Option<ContextMenuState>,
@@ -1033,7 +1048,7 @@ impl DayLedgeApp {
             let exit = exit_requested.clone();
             let hotkey_id = hotkey_id.clone();
             std::thread::spawn(move || {
-                while !exit.load(Ordering::SeqCst) {
+                loop {
                     if crate::instance::wait_event(instance_event, 30) {
                         crate::win32::focus_visible_hwnd(hwnd);
                     }
@@ -1194,16 +1209,15 @@ impl DayLedgeApp {
         window.on_window_should_close(cx, move |window, cx| {
             let mut allow = true;
             let exit = exit_requested.load(Ordering::SeqCst);
-            let _ = weak.update(cx, |this, _| {
+            let _ = weak.update(cx, |this, cx| {
+                this.flush_pending_accent(window, cx);
                 if this.tray_active && this.store().settings().close_to_tray && !exit {
-                    this.flush_pending_accent();
                     this.capture_window_layout(window);
                     if let Some(hwnd) = this.hwnd {
                         crate::win32::hide_hwnd(hwnd);
                     }
                     allow = false;
                 } else {
-                    this.flush_pending_accent();
                     this.capture_window_layout(window);
                     this.flush_pending_deletes();
                 }
@@ -1296,7 +1310,8 @@ impl DayLedgeApp {
             quick_today,
             quick_tomorrow,
             all_search,
-            all_active_only: false,
+            all_status: AllStatusFilter::All,
+            all_important_only: false,
             all_tag: TagFilter::All,
             selection: Vec::new(),
             context_menu: None,
@@ -1322,6 +1337,7 @@ impl DayLedgeApp {
         if dark == self.dark {
             return;
         }
+        let accent_failed = self.flush_pending_accent(window, cx);
         self.dark = dark;
         Theme::change(
             if dark {
@@ -1335,8 +1351,9 @@ impl DayLedgeApp {
         Theme::set_scrollbar_mode(ScrollbarMode::Always, cx);
         self.sync_component_theme(cx);
         crate::win32::set_dark_mode(window, dark);
-        if self.pending_accent.is_none() {
-            self.sync_active_accent_picker(window, cx);
+        self.sync_active_accent_picker(window, cx);
+        if !accent_failed {
+            self.error = None;
         }
         cx.notify();
     }
@@ -1578,8 +1595,8 @@ impl DayLedgeApp {
         }
     }
 
-    fn close_window(&mut self, window: &mut Window) {
-        self.flush_pending_accent();
+    fn close_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_accent(window, cx);
         self.capture_window_layout(window);
         self.flush_pending_deletes();
         window.remove_window();
@@ -2970,11 +2987,13 @@ impl DayLedgeApp {
     }
 
     fn set_theme(&mut self, theme: ThemeSetting, window: &mut Window, cx: &mut Context<Self>) {
-        let accent_failed = self.flush_pending_accent();
+        let accent_failed = self.flush_pending_accent(window, cx);
         let result = self.store().set_theme(theme);
         if let Err(error) = result {
-            let message = self.localize_error(&error);
-            self.error = Some(message);
+            if !accent_failed {
+                let message = self.localize_error(&error);
+                self.error = Some(message);
+            }
             cx.notify();
             return;
         }
@@ -2991,9 +3010,7 @@ impl DayLedgeApp {
         Theme::set_scrollbar_mode(ScrollbarMode::Always, cx);
         self.sync_component_theme(cx);
         crate::win32::set_dark_mode(window, self.dark);
-        if self.pending_accent.is_none() {
-            self.sync_active_accent_picker(window, cx);
-        }
+        self.sync_active_accent_picker(window, cx);
         if !accent_failed {
             self.error = None;
         }
@@ -3013,7 +3030,7 @@ impl DayLedgeApp {
         self.settings_open = true;
         self.tag_draft = None;
         self.error = None;
-        self.flush_pending_accent();
+        self.flush_pending_accent(window, cx);
         self.refresh_system_accent();
         self.sync_day_start_select(window, cx);
         self.sync_quiet_hour_selects(window, cx);
@@ -3030,7 +3047,7 @@ impl DayLedgeApp {
         self.settings_open = false;
         self.tag_draft = None;
         self.error = None;
-        self.flush_pending_accent();
+        self.flush_pending_accent(window, cx);
         self.sync_all_tag_select(window, cx);
         self.restore_focus(window, cx);
         cx.notify();
@@ -3079,6 +3096,7 @@ impl DayLedgeApp {
             cx.notify();
             return;
         }
+        self.flush_pending_accent(window, cx);
         if self.editor.take().is_some() {
             self.restore_focus(window, cx);
         }
@@ -3089,7 +3107,6 @@ impl DayLedgeApp {
         }
         self.clear_selection();
         self.clear_drag_state();
-        self.flush_pending_accent();
         self.capture_window_layout(window);
         let result = self.store().set_window_compact(true);
         if let Err(error) = result {
@@ -3293,7 +3310,7 @@ impl DayLedgeApp {
         self.pending_accent = None;
     }
 
-    fn flush_pending_accent(&mut self) -> bool {
+    fn flush_pending_accent(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         self.accent_save_generation = self.accent_save_generation.wrapping_add(1);
         let Some(color) = self.pending_accent.take() else {
             return false;
@@ -3301,6 +3318,8 @@ impl DayLedgeApp {
         let result = self.store().set_accent_color(color);
         if let Err(error) = result {
             self.error = Some(self.localize_error(&error));
+            self.sync_active_accent_picker(window, cx);
+            self.sync_component_theme(cx);
             true
         } else {
             false
@@ -3370,6 +3389,7 @@ impl DayLedgeApp {
             self.error = Some(self.localize_error(&error));
             let stored = self.store().settings().accent_color.clone();
             self.sync_accent_picker_for(self.dark, &stored, window, cx);
+            self.sync_component_theme(cx);
             cx.notify();
             return;
         }
@@ -3383,9 +3403,16 @@ impl DayLedgeApp {
     fn apply_picker_accent(
         &mut self,
         color: gpui::Hsla,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.store().read_only {
+            self.error = Some(strings(self.lang).read_only.to_string());
+            let stored = self.store().settings().accent_color.clone();
+            self.sync_accent_picker_for(self.dark, &stored, window, cx);
+            cx.notify();
+            return;
+        }
         let hex = hsla_to_hex_rgb(color);
         let current = match &self.pending_accent {
             Some(pending) => pending.clone(),
@@ -3408,14 +3435,7 @@ impl DayLedgeApp {
                 if this.accent_save_generation != generation {
                     return;
                 }
-                this.pending_accent = None;
-                let result = this.store().set_accent_color(hex);
-                if let Err(error) = result {
-                    let message = this.localize_error(&error);
-                    this.error = Some(message);
-                    let stored = this.store().settings().accent_color.clone();
-                    this.sync_accent_picker_for(this.dark, &stored, window, cx);
-                }
+                this.flush_pending_accent(window, cx);
                 this.sync_component_theme(cx);
                 cx.notify();
             });
@@ -3788,6 +3808,7 @@ impl DayLedgeApp {
         if self.settings_open {
             self.settings_open = false;
             self.tag_draft = None;
+            self.flush_pending_accent(window, cx);
         }
         if self.postpone.is_some() {
             self.postpone = None;
@@ -3804,17 +3825,17 @@ impl DayLedgeApp {
         }
     }
 
-    fn close_requested(&mut self, window: &mut Window) {
+    fn close_requested(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.flush_pending_accent(window, cx);
         if self.tray_active
             && self.store().settings().close_to_tray
             && let Some(hwnd) = self.hwnd
         {
-            self.flush_pending_accent();
             self.capture_window_layout(window);
             crate::win32::hide_hwnd(hwnd);
             return;
         }
-        self.close_window(window);
+        self.close_window(window, cx);
     }
 
     fn set_backdrop(&mut self, backdrop: Backdrop, window: &mut Window, cx: &mut Context<Self>) {
@@ -3825,7 +3846,8 @@ impl DayLedgeApp {
             cx.notify();
             return;
         }
-        window.set_background_appearance(crate::theme::window_background_appearance(backdrop));
+        let stored = self.store().settings().backdrop;
+        window.set_background_appearance(crate::theme::window_background_appearance(stored));
         self.sync_component_theme(cx);
         self.error = None;
         cx.notify();
@@ -4250,8 +4272,8 @@ impl DayLedgeApp {
                         IconName::X,
                         close_label,
                         p,
-                        cx.listener(|this, _, window, _| {
-                            this.close_requested(window);
+                        cx.listener(|this, _, window, cx| {
+                            this.close_requested(window, cx);
                         }),
                     )),
             )
@@ -4536,7 +4558,16 @@ impl DayLedgeApp {
         let today = self.store().today;
         let first_day = self.store().settings().first_day_of_week;
         let date_format = self.store().settings().date_format;
-        let (today_stats, week_stats, month_stats, current_streak, best_streak, heatmap, habits) = {
+        let (
+            today_stats,
+            week_stats,
+            month_stats,
+            current_streak,
+            best_streak,
+            heatmap,
+            habits,
+            tag_counts,
+        ) = {
             let store = self.store();
             let data = &store.data;
             let today_stats = crate::stats::today_stats(data, today);
@@ -4544,8 +4575,8 @@ impl DayLedgeApp {
             let week_stats =
                 crate::stats::period_stats(data, week_start_date, week_end_date, today);
             let (month_start_date, month_end_date) = crate::stats::month_range(today);
-            let month_stats =
-                crate::stats::period_stats(data, month_start_date, month_end_date, today);
+            let (month_stats, tag_counts) =
+                crate::stats::period_stats_with_tags(data, month_start_date, month_end_date, today);
             let (current_streak, best_streak) = crate::stats::completion_streaks(data, today);
             let heatmap = crate::stats::heatmap_days(data, today, 16, first_day);
             let habits = crate::stats::habit_streaks(data, today, 5);
@@ -4557,8 +4588,28 @@ impl DayLedgeApp {
                 best_streak,
                 heatmap,
                 habits,
+                tag_counts,
             )
         };
+        let tag_rows: Vec<(String, gpui::Hsla, IconName, u32)> = {
+            let store = self.store();
+            tag_counts
+                .into_iter()
+                .map(|entry| {
+                    let tag = entry.tag_id.and_then(|id| store.data.tag(id));
+                    let (name, color, icon_name) = match tag {
+                        Some(tag) => (
+                            tag.name.clone(),
+                            p.tag_color(&tag.color),
+                            tag_icon(&tag.icon),
+                        ),
+                        None => (s.all_no_tag.to_string(), p.text_tertiary, IconName::Tag),
+                    };
+                    (name, color, icon_name, entry.completed)
+                })
+                .collect()
+        };
+        let max_tag_count = tag_rows.iter().map(|row| row.3).max().unwrap_or(0).max(1);
         let has_activity = heatmap.iter().flatten().any(|(_, count)| *count > 0);
 
         let summary_cards = div()
@@ -4699,6 +4750,102 @@ impl DayLedgeApp {
                     .child(s.stats_more),
             );
 
+        let mut tags_card = div()
+            .flex()
+            .flex_col()
+            .gap(px(7.))
+            .p_2()
+            .rounded(px(6.))
+            .border_1()
+            .border_color(p.border_subtle)
+            .bg(p.card)
+            .child(
+                div()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(p.text_secondary)
+                    .child(s.stats_tags),
+            );
+        if tag_rows.is_empty() {
+            tags_card = tags_card.child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(p.text_tertiary)
+                    .child(s.stats_tags_empty),
+            );
+        } else {
+            let mut display_rows: Vec<(String, gpui::Hsla, IconName, u32)> =
+                tag_rows.iter().take(6).cloned().collect();
+            if tag_rows.len() > 6 {
+                let other_count: u32 = tag_rows.iter().skip(6).map(|row| row.3).sum();
+                display_rows.push((
+                    s.stats_other_tags.to_string(),
+                    p.text_tertiary,
+                    IconName::Tag,
+                    other_count,
+                ));
+            }
+            let rows = display_rows
+                .into_iter()
+                .map(|(name, color, icon_name, count)| {
+                    let fraction = (count as f32 / max_tag_count as f32).clamp(0., 1.);
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .size(px(20.))
+                                        .rounded(px(4.))
+                                        .bg(color.opacity(0.16))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(
+                                            Icon::new(icon_name).size(px(12.)).text_color(color),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .text_size(px(11.5))
+                                        .text_color(p.text_primary)
+                                        .text_ellipsis()
+                                        .child(name),
+                                )
+                                .child(
+                                    div()
+                                        .flex_none()
+                                        .text_size(px(10.5))
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(p.text_secondary)
+                                        .child(count.to_string()),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .h(px(3.))
+                                .w_full()
+                                .rounded(px(999.))
+                                .bg(p.card_hover)
+                                .child(
+                                    div()
+                                        .h_full()
+                                        .rounded(px(999.))
+                                        .w(relative(fraction))
+                                        .bg(color),
+                                ),
+                        )
+                });
+            tags_card = tags_card.child(div().flex().flex_col().gap(px(7.)).children(rows));
+        }
+
         let mut habits_card = div()
             .flex()
             .flex_col()
@@ -4772,8 +4919,12 @@ impl DayLedgeApp {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(s.stats_title),
             )
+            .when_some(self.error.clone(), |el, error| {
+                el.child(error_banner("stats-error", error, p))
+            })
             .child(summary_cards)
             .child(heatmap_card)
+            .child(tags_card)
             .child(habits_card)
     }
 
@@ -4785,19 +4936,11 @@ impl DayLedgeApp {
     ) -> impl IntoElement {
         let year = self.calendar_month.year();
         let month = self.calendar_month.month();
-        let month_data = self.store().month(year, month);
-        let marked: HashSet<NaiveDate> = month_data
-            .days_with_tasks
-            .into_iter()
-            .filter(|date| {
-                if self.hidden.is_empty() {
-                    return true;
-                }
-                let day = self.store().day(*date);
-                !self.filter_hidden_day(day).tasks.is_empty()
-            })
-            .collect();
         let today = self.store().today;
+        let marked = {
+            let store = self.store();
+            calendar_markers(&store.data, year, month, today, &self.hidden)
+        };
         let selected = self.calendar_date;
         let date_format = self.store().settings().date_format;
         let first_day = self.store().settings().first_day_of_week;
@@ -4819,46 +4962,68 @@ impl DayLedgeApp {
                 let in_month = date.year() == year && date.month() == month;
                 let is_selected = date == selected;
                 let is_today = date == today;
-                let has_tasks = marked.contains(&date);
-                row = row.child(
-                    div()
-                        .id(format!("calendar-day-{date}"))
-                        .role(Role::Button)
-                        .tab_index(0)
-                        .focus_visible(move |style| style.bg(p.card_hover))
-                        .aria_label(format_long_date_with(date, self.lang, date_format))
-                        .aria_selected(is_selected)
-                        .flex_1()
-                        .h(px(27.))
-                        .rounded(px(4.))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_size(px(11.5))
-                        .when(is_selected, |el| el.bg(p.accent).text_color(p.accent_text))
-                        .when(!is_selected && is_today, |el| {
-                            el.border_1().border_color(p.accent)
-                        })
-                        .when(!in_month, |el| el.opacity(0.5))
-                        .when(!is_selected, |el| {
-                            el.hover(move |el| el.bg(p.card_hover).text_color(p.text_primary))
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.select_calendar_date(date, cx);
-                        }))
-                        .child(date.day().to_string())
-                        .when(has_tasks, |el| {
-                            el.child(
-                                div()
-                                    .mt(px(1.))
-                                    .size(px(3.))
-                                    .rounded(px(999.))
-                                    .bg(if is_selected { p.accent_text } else { p.accent }),
-                            )
-                        }),
-                );
+                let marker = marked.get(&date).copied();
+                let date_label = format_long_date_with(date, self.lang, date_format);
+                let cell_label = match marker {
+                    Some(CalendarMarker::Done) => format!("{date_label} · {}", s.calendar_all_done),
+                    Some(CalendarMarker::Pending) => {
+                        format!("{date_label} · {}", s.calendar_has_pending)
+                    }
+                    Some(CalendarMarker::Upcoming) => {
+                        format!("{date_label} · {}", s.calendar_has_tasks)
+                    }
+                    None => date_label,
+                };
+                let day_cell = div()
+                    .id(format!("calendar-day-{date}"))
+                    .role(Role::Button)
+                    .tab_index(0)
+                    .focus_visible(move |style| style.bg(p.card_hover))
+                    .aria_label(cell_label.clone())
+                    .aria_toggled(if is_selected {
+                        Toggled::True
+                    } else {
+                        Toggled::False
+                    })
+                    .flex_1()
+                    .h(px(27.))
+                    .rounded(px(4.))
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_size(px(11.5))
+                    .when(is_selected, |el| el.bg(p.accent).text_color(p.accent_text))
+                    .when(!is_selected && is_today, |el| {
+                        el.border_1().border_color(p.accent)
+                    })
+                    .when(!in_month, |el| el.opacity(0.5))
+                    .when(!is_selected, |el| {
+                        el.hover(move |el| el.bg(p.card_hover).text_color(p.text_primary))
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.select_calendar_date(date, cx);
+                    }))
+                    .child(date.day().to_string())
+                    .when_some(marker, |el, marker| {
+                        let dot_color = match (is_selected, marker) {
+                            (true, CalendarMarker::Done) => p.accent_text.opacity(0.55),
+                            (true, CalendarMarker::Pending) => p.accent_text,
+                            (true, CalendarMarker::Upcoming) => p.accent_text.opacity(0.65),
+                            (false, CalendarMarker::Done) => p.text_tertiary,
+                            (false, CalendarMarker::Pending) => p.accent,
+                            (false, CalendarMarker::Upcoming) => p.accent.opacity(0.5),
+                        };
+                        el.child(
+                            div()
+                                .mt(px(1.))
+                                .size(px(3.))
+                                .rounded(px(999.))
+                                .bg(dot_color),
+                        )
+                    });
+                row = row.child(with_tooltip(day_cell, cell_label));
             }
             grid = grid.child(row);
         }
@@ -5066,18 +5231,18 @@ impl DayLedgeApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let all_visible = self.visible_all_tasks();
-        let hide_archived = self.store().settings().hide_archived;
-        let total_tasks = all_visible
-            .iter()
-            .filter(|task| !(hide_archived && task.archived))
-            .count();
+        let total_tasks = all_visible.len();
         let query = self.all_search.read(cx).value();
+        let has_active_filters = !query.trim().is_empty()
+            || self.all_status != AllStatusFilter::All
+            || self.all_important_only
+            || self.all_tag != TagFilter::All;
         let tasks = filter_all_tasks(
             all_visible,
             &query,
-            self.all_active_only,
+            self.all_status,
+            self.all_important_only,
             self.all_tag,
-            hide_archived,
         );
 
         let mut list = div()
@@ -5127,23 +5292,28 @@ impl DayLedgeApp {
                                 ),
                         )
                         .child(s.all_no_results)
-                        .child(
-                            div()
-                                .id("all-clear-filters")
-                                .px_2()
-                                .py_1()
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(p.border_subtle)
-                                .bg(p.card)
-                                .text_color(p.text_secondary)
-                                .cursor_pointer()
-                                .hover(move |el| el.bg(p.card_hover).text_color(p.text_primary))
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.clear_all_filters(window, cx);
-                                }))
-                                .child(s.all_clear_filters),
-                        ),
+                        .when(has_active_filters, |el| {
+                            el.child(
+                                div()
+                                    .id("all-clear-filters")
+                                    .role(Role::Button)
+                                    .tab_index(0)
+                                    .focus_visible(move |style| style.bg(p.card_hover))
+                                    .px_2()
+                                    .py_1()
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(p.border_subtle)
+                                    .bg(p.card)
+                                    .text_color(p.text_secondary)
+                                    .cursor_pointer()
+                                    .hover(move |el| el.bg(p.card_hover).text_color(p.text_primary))
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.clear_all_filters(window, cx);
+                                    }))
+                                    .child(s.all_clear_filters),
+                            )
+                        }),
                 );
             }
         } else {
@@ -5154,24 +5324,56 @@ impl DayLedgeApp {
 
         let filters = div()
             .flex()
-            .gap(px(4.))
+            .flex_wrap()
+            .items_center()
+            .gap(px(6.))
+            .child(
+                div()
+                    .id("all-status-filter")
+                    .role(Role::Group)
+                    .aria_label(s.all_status_filter)
+                    .flex()
+                    .child(
+                        segmented_group(p)
+                            .child(segmented_button(
+                                "all-filter-all",
+                                s.all_filter_all,
+                                self.all_status == AllStatusFilter::All,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.all_status = AllStatusFilter::All;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(segmented_button(
+                                "all-filter-active",
+                                s.all_filter_active,
+                                self.all_status == AllStatusFilter::Active,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.all_status = AllStatusFilter::Active;
+                                    cx.notify();
+                                }),
+                            ))
+                            .child(segmented_button(
+                                "all-filter-archived",
+                                s.all_archived,
+                                self.all_status == AllStatusFilter::Archived,
+                                p,
+                                cx.listener(|this, _, _, cx| {
+                                    this.all_status = AllStatusFilter::Archived;
+                                    cx.notify();
+                                }),
+                            )),
+                    ),
+            )
             .child(filter_pill_button(
-                "all-filter-all",
-                s.all_filter_all,
-                !self.all_active_only,
+                "all-filter-important",
+                s.all_filter_important,
+                self.all_important_only,
                 p,
                 cx.listener(|this, _, _, cx| {
-                    this.all_active_only = false;
-                    cx.notify();
-                }),
-            ))
-            .child(filter_pill_button(
-                "all-filter-active",
-                s.all_filter_active,
-                self.all_active_only,
-                p,
-                cx.listener(|this, _, _, cx| {
-                    this.all_active_only = true;
+                    this.all_important_only = !this.all_important_only;
                     cx.notify();
                 }),
             ));
@@ -6243,7 +6445,8 @@ impl DayLedgeApp {
     fn clear_all_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.all_search
             .update(cx, |state, cx| state.set_value("", window, cx));
-        self.all_active_only = false;
+        self.all_status = AllStatusFilter::All;
+        self.all_important_only = false;
         self.all_tag = TagFilter::All;
         self.all_tag_select.update(cx, |state, cx| {
             state.set_selected_value(&tag_filter_value(TagFilter::All), window, cx);
@@ -7472,16 +7675,7 @@ impl DayLedgeApp {
             SettingsTab::System => self.render_settings_system(p, s, cx).into_any_element(),
         };
 
-        let scroll_key = match self.settings_tab {
-            SettingsTab::General => match self.settings_section {
-                GeneralSection::Appearance => "general-appearance",
-                GeneralSection::Tasks => "general-tasks",
-                GeneralSection::Reminders => "general-reminders",
-            },
-            SettingsTab::Window => "window",
-            SettingsTab::Tags => "tags",
-            SettingsTab::System => "system",
-        };
+        let scroll_key = settings_scroll_key(self.settings_tab, self.settings_section);
         let body = div()
             .flex_1()
             .min_h_0()
@@ -7494,7 +7688,7 @@ impl DayLedgeApp {
             .id(format!("settings-scroll-{scroll_key}"))
             .child(content);
 
-        div()
+        let mut view = div()
             .id("settings-view")
             .track_focus(&self.overlay_focus)
             .key_context("overlay")
@@ -7509,8 +7703,24 @@ impl DayLedgeApp {
             .flex_col()
             .child(header)
             .child(tabs)
-            .child(banners)
-            .child(body)
+            .child(banners);
+        if self.settings_tab == SettingsTab::General {
+            view = view.child(
+                div()
+                    .id("settings-panel-general")
+                    .role(Role::TabPanel)
+                    .aria_label(s.settings_tab_general)
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(self.render_general_sections(p, s, cx))
+                    .child(body),
+            );
+        } else {
+            view = view.child(body);
+        }
+        view.focus_trap("settings-view", &self.overlay_focus)
     }
 
     fn settings_tab_button(
@@ -7542,10 +7752,8 @@ impl DayLedgeApp {
             .text_color(if active { p.accent } else { p.text_secondary })
             .cursor_pointer()
             .hover(move |el| el.text_color(p.text_primary))
-            .on_click(cx.listener(move |this, _, window, cx| {
+            .on_click(cx.listener(move |this, _, _, cx| {
                 this.settings_tab = tab;
-                this.error = None;
-                window.focus(&this.overlay_focus, cx);
                 cx.notify();
             }))
             .child(
@@ -7596,7 +7804,6 @@ impl DayLedgeApp {
         let date_format = self.store().settings().date_format;
         let sort_mode = self.store().settings().sort_mode;
         let hide_completed = self.store().settings().hide_completed;
-        let hide_archived = self.store().settings().hide_archived;
         let hide_notes = self.store().settings().hide_notes;
         let accent_presets = [
             ("#4cc2ff", s.accent_blue),
@@ -7623,7 +7830,11 @@ impl DayLedgeApp {
                         .tab_index(0)
                         .focus_visible(move |style| style.bg(p.card_hover))
                         .aria_label(s.accent_default)
-                        .aria_selected(default_active)
+                        .aria_toggled(if default_active {
+                            Toggled::True
+                        } else {
+                            Toggled::False
+                        })
                         .size(px(24.))
                         .flex_none()
                         .rounded(px(4.))
@@ -7744,7 +7955,11 @@ impl DayLedgeApp {
                 .tab_index(0)
                 .focus_visible(move |style| style.bg(p.card_hover))
                 .aria_label(s.accent_custom)
-                .aria_selected(custom_active)
+                .aria_toggled(if custom_active {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
                 .relative()
                 .size(px(24.))
                 .flex_none()
@@ -7942,6 +8157,7 @@ impl DayLedgeApp {
             ));
 
         let format_group = settings_group(p, true)
+            .child(settings_heading(p, s.settings_time_date))
             .child(settings_row(
                 setting_label(p, s.time_format),
                 segmented_group(p)
@@ -8076,6 +8292,7 @@ impl DayLedgeApp {
             );
 
         let display_group = settings_group(p, false)
+            .child(settings_heading(p, s.settings_task_list))
             .child(
                 div()
                     .flex()
@@ -8098,7 +8315,8 @@ impl DayLedgeApp {
                                             settings.sort_mode = SortMode::Smart
                                         })
                                     }),
-                                ),
+                                )
+                                .aria_description(s.sort_smart_hint),
                                 s.sort_smart_hint,
                             ))
                             .child(with_tooltip(
@@ -8112,7 +8330,8 @@ impl DayLedgeApp {
                                             settings.sort_mode = SortMode::Manual
                                         })
                                     }),
-                                ),
+                                )
+                                .aria_description(s.sort_manual_hint),
                                 s.sort_manual_hint,
                             ))
                             .child(with_tooltip(
@@ -8126,7 +8345,8 @@ impl DayLedgeApp {
                                             settings.sort_mode = SortMode::Priority
                                         })
                                     }),
-                                ),
+                                )
+                                .aria_description(s.sort_priority_hint),
                                 s.sort_priority_hint,
                             ))
                             .child(with_tooltip(
@@ -8140,7 +8360,8 @@ impl DayLedgeApp {
                                             settings.sort_mode = SortMode::Time
                                         })
                                     }),
-                                ),
+                                )
+                                .aria_description(s.sort_time_hint),
                                 s.sort_time_hint,
                             )),
                     ),
@@ -8155,19 +8376,6 @@ impl DayLedgeApp {
                     cx.entity().downgrade(),
                     |this, next, _window, cx| {
                         this.update_settings(cx, move |settings| settings.hide_completed = next)
-                    },
-                ),
-            ))
-            .child(settings_row(
-                setting_label(p, s.hide_archived),
-                setting_switch(
-                    "hide-archived-toggle",
-                    hide_archived,
-                    s.hide_archived,
-                    p,
-                    cx.entity().downgrade(),
-                    |this, next, _window, cx| {
-                        this.update_settings(cx, move |settings| settings.hide_archived = next)
                     },
                 ),
             ))
@@ -8297,15 +8505,37 @@ impl DayLedgeApp {
                 )
             });
 
-        let sections = div()
+        let mut content = div().flex().flex_col();
+        match self.settings_section {
+            GeneralSection::Appearance => {
+                content = content.child(general_group);
+            }
+            GeneralSection::Tasks => {
+                content = content.child(display_group).child(format_group);
+            }
+            GeneralSection::Reminders => {
+                content = content.child(notifications_group);
+            }
+        }
+        content
+    }
+
+    fn render_general_sections(
+        &self,
+        p: Palette,
+        s: &'static crate::i18n::Strings,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        div()
             .id("settings-general-sections")
-            .role(Role::TabList)
-            .aria_label(s.settings_tab_general)
+            .role(Role::Group)
+            .aria_label(s.settings_general_sections)
             .flex()
             .flex_none()
             .items_center()
             .gap(px(3.))
             .p(px(3.))
+            .mx(px(12.))
             .mt(px(6.))
             .rounded(px(5.))
             .border_1()
@@ -8331,27 +8561,7 @@ impl DayLedgeApp {
                 GeneralSection::Reminders,
                 p,
                 cx,
-            ));
-
-        let mut panel = div()
-            .id("settings-panel-general")
-            .role(Role::TabPanel)
-            .aria_label(s.settings_tab_general)
-            .flex()
-            .flex_col()
-            .child(sections);
-        match self.settings_section {
-            GeneralSection::Appearance => {
-                panel = panel.child(general_group);
-            }
-            GeneralSection::Tasks => {
-                panel = panel.child(display_group).child(format_group);
-            }
-            GeneralSection::Reminders => {
-                panel = panel.child(notifications_group);
-            }
-        }
-        panel
+            ))
     }
 
     fn general_section_button(
@@ -8363,51 +8573,57 @@ impl DayLedgeApp {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let active = self.settings_section == section;
-        div()
-            .id(id)
-            .role(Role::Tab)
-            .tab_index(0)
-            .focus_visible(move |style| style.border_color(p.accent))
-            .aria_selected(active)
-            .aria_label(label)
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .min_h(px(24.))
-            .px(px(4.))
-            .rounded(px(4.))
-            .border_1()
-            .border_color(if active {
-                p.accent.opacity(0.45)
-            } else {
-                rgba(0x00000000).into()
-            })
-            .bg(if active {
-                p.accent.opacity(0.12)
-            } else {
-                rgba(0x00000000).into()
-            })
-            .text_size(px(10.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if active { p.accent } else { p.text_secondary })
-            .cursor_pointer()
-            .hover(move |el| el.text_color(p.text_primary))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.settings_section = section;
-                this.error = None;
-                cx.notify();
-            }))
-            .child(
-                div()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_center()
-                    .child(label),
-            )
+        with_tooltip(
+            div()
+                .id(id)
+                .role(Role::Button)
+                .tab_index(0)
+                .focus_visible(move |style| style.border_color(p.accent))
+                .aria_toggled(if active {
+                    Toggled::True
+                } else {
+                    Toggled::False
+                })
+                .aria_label(label)
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .min_h(px(24.))
+                .px(px(4.))
+                .rounded(px(4.))
+                .border_1()
+                .border_color(if active {
+                    p.accent.opacity(0.45)
+                } else {
+                    rgba(0x00000000).into()
+                })
+                .bg(if active {
+                    p.accent.opacity(0.12)
+                } else {
+                    rgba(0x00000000).into()
+                })
+                .text_size(px(10.5))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(if active { p.accent } else { p.text_secondary })
+                .cursor_pointer()
+                .hover(move |el| el.text_color(p.text_primary))
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.settings_section = section;
+                    cx.notify();
+                }))
+                .child(
+                    div()
+                        .min_w_0()
+                        .overflow_hidden()
+                        .whitespace_nowrap()
+                        .text_ellipsis()
+                        .text_center()
+                        .child(label),
+                ),
+            label,
+        )
     }
 
     fn render_settings_window(
@@ -8465,7 +8681,7 @@ impl DayLedgeApp {
             );
 
         let position_group = settings_group(p, false)
-            .child(setting_label(p, s.window_position))
+            .child(settings_heading(p, s.window_position))
             .child(
                 div()
                     .flex()
@@ -8509,7 +8725,7 @@ impl DayLedgeApp {
             );
 
         let pill_group = settings_group(p, false)
-            .child(setting_label(p, s.pill))
+            .child(settings_heading(p, s.pill))
             .child(
                 div()
                     .flex()
@@ -8517,43 +8733,42 @@ impl DayLedgeApp {
                     .gap(px(6.))
                     .child(setting_label(p, s.pill_content))
                     .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(4.))
-                            .child(filter_pill_button(
-                                "pill-content-progress",
-                                s.pill_content_progress,
-                                pill_content == PillContent::Progress,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.pill_content = PillContent::Progress
-                                    })
-                                }),
-                            ))
-                            .child(filter_pill_button(
-                                "pill-content-next",
-                                s.pill_content_next,
-                                pill_content == PillContent::NextTask,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.pill_content = PillContent::NextTask
-                                    })
-                                }),
-                            ))
-                            .child(filter_pill_button(
-                                "pill-content-both",
-                                s.pill_content_both,
-                                pill_content == PillContent::Both,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.pill_content = PillContent::Both
-                                    })
-                                }),
-                            )),
+                        div().flex().child(
+                            segmented_group(p)
+                                .child(segmented_button(
+                                    "pill-content-progress",
+                                    s.pill_content_progress,
+                                    pill_content == PillContent::Progress,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.pill_content = PillContent::Progress
+                                        })
+                                    }),
+                                ))
+                                .child(segmented_button(
+                                    "pill-content-next",
+                                    s.pill_content_next,
+                                    pill_content == PillContent::NextTask,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.pill_content = PillContent::NextTask
+                                        })
+                                    }),
+                                ))
+                                .child(segmented_button(
+                                    "pill-content-both",
+                                    s.pill_content_both,
+                                    pill_content == PillContent::Both,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.pill_content = PillContent::Both
+                                        })
+                                    }),
+                                )),
+                        ),
                     ),
             )
             .child(settings_row(
@@ -8600,71 +8815,70 @@ impl DayLedgeApp {
                     .gap(px(6.))
                     .child(setting_label(p, s.pill_click))
                     .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .gap(px(4.))
-                            .child(filter_pill_button(
-                                "pill-click-expand",
-                                s.pill_click_expand,
-                                pill_click == PillClickAction::Expand,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.pill_click_action = PillClickAction::Expand
-                                    })
-                                }),
-                            ))
-                            .child(filter_pill_button(
-                                "pill-click-complete",
-                                s.pill_click_complete,
-                                pill_click == PillClickAction::CompleteNext,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.pill_click_action = PillClickAction::CompleteNext
-                                    })
-                                }),
-                            ))
-                            .child(filter_pill_button(
-                                "pill-click-none",
-                                s.pill_click_none,
-                                pill_click == PillClickAction::None,
-                                p,
-                                cx.listener(|this, _, _, cx| {
-                                    this.update_settings(cx, |settings| {
-                                        settings.pill_click_action = PillClickAction::None
-                                    })
-                                }),
-                            )),
+                        div().flex().child(
+                            segmented_group(p)
+                                .child(segmented_button(
+                                    "pill-click-expand",
+                                    s.pill_click_expand,
+                                    pill_click == PillClickAction::Expand,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.pill_click_action = PillClickAction::Expand
+                                        })
+                                    }),
+                                ))
+                                .child(segmented_button(
+                                    "pill-click-complete",
+                                    s.pill_click_complete,
+                                    pill_click == PillClickAction::CompleteNext,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.pill_click_action =
+                                                PillClickAction::CompleteNext
+                                        })
+                                    }),
+                                ))
+                                .child(segmented_button(
+                                    "pill-click-none",
+                                    s.pill_click_none,
+                                    pill_click == PillClickAction::None,
+                                    p,
+                                    cx.listener(|this, _, _, cx| {
+                                        this.update_settings(cx, |settings| {
+                                            settings.pill_click_action = PillClickAction::None
+                                        })
+                                    }),
+                                )),
+                        ),
                     ),
             );
 
         let close_group = settings_group(p, true)
-            .child(setting_label(p, s.close_behavior))
+            .child(settings_heading(p, s.close_behavior))
             .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(4.))
-                    .child(filter_pill_button(
-                        "close-to-tray",
-                        s.close_to_tray,
-                        close_to_tray,
-                        p,
-                        cx.listener(|this, _, _, cx| {
-                            this.update_settings(cx, |settings| settings.close_to_tray = true)
-                        }),
-                    ))
-                    .child(filter_pill_button(
-                        "close-exit",
-                        s.close_exit,
-                        !close_to_tray,
-                        p,
-                        cx.listener(|this, _, _, cx| {
-                            this.update_settings(cx, |settings| settings.close_to_tray = false)
-                        }),
-                    )),
+                div().flex().child(
+                    segmented_group(p)
+                        .child(segmented_button(
+                            "close-to-tray",
+                            s.close_to_tray,
+                            close_to_tray,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.update_settings(cx, |settings| settings.close_to_tray = true)
+                            }),
+                        ))
+                        .child(segmented_button(
+                            "close-exit",
+                            s.close_exit,
+                            !close_to_tray,
+                            p,
+                            cx.listener(|this, _, _, cx| {
+                                this.update_settings(cx, |settings| settings.close_to_tray = false)
+                            }),
+                        )),
+                ),
             );
 
         div()
@@ -8702,7 +8916,7 @@ impl DayLedgeApp {
             .aria_label(s.settings_tab_tags);
 
         if self.tag_draft.is_none() {
-            panel = panel.child(setting_label(p, s.tags));
+            panel = panel.child(settings_heading(p, s.tags));
         }
 
         if tags.is_empty() && self.tag_draft.is_none() {
@@ -8786,7 +9000,11 @@ impl DayLedgeApp {
                                 .tab_index(0)
                                 .focus_visible(move |style| style.bg(p.card_hover))
                                 .aria_label(tag_icon_label(key, self.lang))
-                                .aria_selected(active)
+                                .aria_toggled(if active {
+                                    Toggled::True
+                                } else {
+                                    Toggled::False
+                                })
                                 .size(px(26.))
                                 .rounded(px(4.))
                                 .border_1()
@@ -8834,7 +9052,11 @@ impl DayLedgeApp {
                             .tab_index(0)
                             .focus_visible(move |style| style.bg(p.card_hover))
                             .aria_label(tag_color_label(key, self.lang))
-                            .aria_selected(active)
+                            .aria_toggled(if active {
+                                Toggled::True
+                            } else {
+                                Toggled::False
+                            })
                             .size(px(20.))
                             .rounded(px(999.))
                             .border_2()
@@ -9045,7 +9267,7 @@ impl DayLedgeApp {
         ));
 
         let folder_group = settings_group(p, false)
-            .child(setting_label(p, s.data_folder))
+            .child(settings_heading(p, s.data_folder))
             .child(
                 div()
                     .flex()
@@ -9104,7 +9326,7 @@ impl DayLedgeApp {
                     .items_center()
                     .justify_between()
                     .gap(px(8.))
-                    .child(setting_label(p, s.updates))
+                    .child(settings_heading(p, s.updates))
                     .child(icon_text_button(
                         "check-updates-now",
                         IconName::RefreshCw,
@@ -9189,6 +9411,19 @@ impl DayLedgeApp {
             .child(autostart_group)
             .child(folder_group)
             .child(updates_group)
+    }
+}
+
+fn settings_scroll_key(tab: SettingsTab, section: GeneralSection) -> &'static str {
+    match tab {
+        SettingsTab::General => match section {
+            GeneralSection::Appearance => "general-appearance",
+            GeneralSection::Tasks => "general-tasks",
+            GeneralSection::Reminders => "general-reminders",
+        },
+        SettingsTab::Window => "window",
+        SettingsTab::Tags => "tags",
+        SettingsTab::System => "system",
     }
 }
 
@@ -9280,6 +9515,74 @@ fn localize_warning_message(lang: Lang, warning: &str) -> String {
     }
 }
 
+fn calendar_marker_for_date(date: NaiveDate, today: NaiveDate, all_done: bool) -> CalendarMarker {
+    if date > today {
+        CalendarMarker::Upcoming
+    } else if all_done {
+        CalendarMarker::Done
+    } else {
+        CalendarMarker::Pending
+    }
+}
+
+fn calendar_markers(
+    data: &AppData,
+    year: i32,
+    month: u32,
+    today: NaiveDate,
+    hidden: &HashSet<Uuid>,
+) -> HashMap<NaiveDate, CalendarMarker> {
+    let month_view = crate::domain::engine::month_view(data, year, month);
+    let mut marked = HashMap::new();
+    for date in month_view.days_with_tasks {
+        let mut any = false;
+        let mut all_done = true;
+        for task in &data.tasks {
+            if task.archived || hidden.contains(&task.id) {
+                continue;
+            }
+            if !crate::domain::engine::scheduled_on(&task.recurrence, task.start_date, date) {
+                continue;
+            }
+            if data.is_skipped_on(task.id, date) {
+                continue;
+            }
+            any = true;
+            let done = match &task.recurrence {
+                RecurrenceRule::Once { .. } => data.one_off_completions.contains_key(&task.id),
+                _ => data.is_completed_on(task.id, date),
+            };
+            if !done {
+                all_done = false;
+                break;
+            }
+        }
+        if any {
+            marked.insert(date, calendar_marker_for_date(date, today, all_done));
+        }
+    }
+    let today_day = filter_hidden_day_view(
+        crate::domain::engine::day_view_at(data, today, today),
+        hidden,
+    );
+    if let Some(marker) = calendar_day_marker(&today_day, today, today) {
+        marked.insert(today, marker);
+    }
+    marked
+}
+
+fn calendar_day_marker(day: &DayView, date: NaiveDate, today: NaiveDate) -> Option<CalendarMarker> {
+    if day.tasks.is_empty() {
+        None
+    } else {
+        Some(calendar_marker_for_date(
+            date,
+            today,
+            day.tasks.iter().all(|item| item.completed),
+        ))
+    }
+}
+
 fn filter_hidden_day_view(mut day: DayView, hidden: &HashSet<Uuid>) -> DayView {
     if hidden.is_empty() {
         return day;
@@ -9293,12 +9596,17 @@ fn filter_hidden_day_view(mut day: DayView, hidden: &HashSet<Uuid>) -> DayView {
 fn filter_all_tasks(
     mut tasks: Vec<Task>,
     query: &str,
-    active_only: bool,
+    status: AllStatusFilter,
+    important_only: bool,
     tag_filter: TagFilter,
-    hide_archived: bool,
 ) -> Vec<Task> {
-    if active_only || hide_archived {
-        tasks.retain(|task| !task.archived);
+    match status {
+        AllStatusFilter::All => {}
+        AllStatusFilter::Active => tasks.retain(|task| !task.archived),
+        AllStatusFilter::Archived => tasks.retain(|task| task.archived),
+    }
+    if important_only {
+        tasks.retain(|task| task.priority == Priority::Important);
     }
     match tag_filter {
         TagFilter::All => {}
@@ -9431,7 +9739,11 @@ fn context_item(
         .tab_index(0)
         .focus_visible(move |style| style.bg(p.card_hover))
         .aria_label(label.clone())
-        .aria_selected(selected)
+        .aria_toggled(if selected {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex()
         .items_center()
         .gap_2()
@@ -9603,7 +9915,11 @@ fn icon_toggle_button(
             .tab_index(0)
             .focus_visible(move |style| style.bg(p.card_hover))
             .aria_label(label.clone())
-            .aria_selected(active)
+            .aria_toggled(if active {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
             .w(px(28.))
             .h(px(26.))
             .rounded(px(4.))
@@ -9690,7 +10006,11 @@ fn pill_button(
         .tab_index(0)
         .focus_visible(move |style| style.bg(p.card_hover))
         .aria_label(label.clone())
-        .aria_selected(active)
+        .aria_toggled(if active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex_none()
         .px_2()
         .py_1()
@@ -9724,7 +10044,11 @@ fn compact_pill_button(
         .tab_index(0)
         .focus_visible(move |style| style.bg(p.card_hover))
         .aria_label(label.clone())
-        .aria_selected(active)
+        .aria_toggled(if active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex_none()
         .px(px(5.))
         .py(px(1.))
@@ -9759,7 +10083,11 @@ fn icon_pill_button(
         .tab_index(0)
         .focus_visible(move |style| style.bg(p.card_hover))
         .aria_label(label.clone())
-        .aria_selected(active)
+        .aria_toggled(if active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex_none()
         .flex()
         .items_center()
@@ -9955,6 +10283,14 @@ fn setting_label(p: Palette, label: &'static str) -> impl IntoElement {
         .child(label)
 }
 
+fn settings_heading(p: Palette, label: &'static str) -> impl IntoElement {
+    div()
+        .text_size(px(10.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(p.text_tertiary)
+        .child(label)
+}
+
 fn settings_group(p: Palette, last: bool) -> gpui::Div {
     div()
         .flex()
@@ -10003,7 +10339,11 @@ fn segmented_button(
         .tab_index(0)
         .focus_visible(move |style| style.bg(p.card_hover))
         .aria_label(label.clone())
-        .aria_selected(active)
+        .aria_toggled(if active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex()
         .flex_none()
         .items_center()
@@ -10071,7 +10411,11 @@ fn filter_pill_button(
         .tab_index(0)
         .focus_visible(move |style| style.bg(p.card_hover))
         .aria_label(label.clone())
-        .aria_selected(active)
+        .aria_toggled(if active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex()
         .flex_none()
         .items_center()
@@ -10118,7 +10462,11 @@ fn accent_swatch(
             .tab_index(0)
             .focus_visible(move |style| style.bg(p.card_hover))
             .aria_label(label.clone())
-            .aria_selected(active)
+            .aria_toggled(if active {
+                Toggled::True
+            } else {
+                Toggled::False
+            })
             .size(px(24.))
             .flex_none()
             .rounded(px(4.))
@@ -10690,7 +11038,11 @@ fn icon_text_button(
         .tab_index(0)
         .focus_visible(move |style| style.bg(p.card_hover))
         .aria_label(label.clone())
-        .aria_selected(active)
+        .aria_toggled(if active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex()
         .items_center()
         .justify_center()
@@ -10744,7 +11096,11 @@ fn editor_tag_chip(
         .tab_index(0)
         .focus_visible(move |style| style.bg(p.card_hover))
         .aria_label(label.clone())
-        .aria_selected(active)
+        .aria_toggled(if active {
+            Toggled::True
+        } else {
+            Toggled::False
+        })
         .flex()
         .items_center()
         .gap(px(4.))
@@ -10927,51 +11283,97 @@ mod tests {
     }
 
     #[test]
-    fn filter_all_tasks_combines_search_active_and_tag_filters() {
+    fn filter_all_tasks_combines_search_status_priority_and_tag_filters() {
         let tag_id = Uuid::from_u128(7);
         let mut alpha = plain_task("Alpha", 0);
         alpha.notes = "Needle in notes".to_string();
         alpha.tag_id = Some(tag_id);
+        alpha.priority = Priority::Important;
         let beta = plain_task("Beta Псиллиум", 1);
         let mut archived = plain_task("Gamma needle", 2);
         archived.archived = true;
         archived.tag_id = Some(tag_id);
         let tasks = vec![alpha.clone(), beta.clone(), archived.clone()];
 
-        let by_query = filter_all_tasks(tasks.clone(), "  NEEDLE ", false, TagFilter::All, false);
+        let by_query = filter_all_tasks(
+            tasks.clone(),
+            "  NEEDLE ",
+            AllStatusFilter::All,
+            false,
+            TagFilter::All,
+        );
         assert_eq!(
             by_query.iter().map(|task| task.id).collect::<Vec<_>>(),
             vec![alpha.id, archived.id]
         );
 
-        let cyrillic = filter_all_tasks(tasks.clone(), "псилл", false, TagFilter::All, false);
+        let cyrillic = filter_all_tasks(
+            tasks.clone(),
+            "псилл",
+            AllStatusFilter::All,
+            false,
+            TagFilter::All,
+        );
         assert_eq!(
             cyrillic.iter().map(|task| task.id).collect::<Vec<_>>(),
             vec![beta.id]
         );
 
-        let active_only = filter_all_tasks(tasks.clone(), "needle", true, TagFilter::All, false);
+        let active_only = filter_all_tasks(
+            tasks.clone(),
+            "needle",
+            AllStatusFilter::Active,
+            false,
+            TagFilter::All,
+        );
         assert_eq!(
             active_only.iter().map(|task| task.id).collect::<Vec<_>>(),
             vec![alpha.id]
         );
 
-        let hidden_archive = filter_all_tasks(tasks.clone(), "needle", false, TagFilter::All, true);
+        let archived_only = filter_all_tasks(
+            tasks.clone(),
+            "",
+            AllStatusFilter::Archived,
+            false,
+            TagFilter::All,
+        );
         assert_eq!(
-            hidden_archive
-                .iter()
-                .map(|task| task.id)
-                .collect::<Vec<_>>(),
+            archived_only.iter().map(|task| task.id).collect::<Vec<_>>(),
+            vec![archived.id]
+        );
+
+        let important = filter_all_tasks(
+            tasks.clone(),
+            "",
+            AllStatusFilter::All,
+            true,
+            TagFilter::All,
+        );
+        assert_eq!(
+            important.iter().map(|task| task.id).collect::<Vec<_>>(),
             vec![alpha.id]
         );
 
-        let no_tag = filter_all_tasks(tasks.clone(), "", false, TagFilter::None, false);
+        let no_tag = filter_all_tasks(
+            tasks.clone(),
+            "",
+            AllStatusFilter::All,
+            false,
+            TagFilter::None,
+        );
         assert_eq!(
             no_tag.iter().map(|task| task.id).collect::<Vec<_>>(),
             vec![beta.id]
         );
 
-        let by_tag = filter_all_tasks(tasks.clone(), "", true, TagFilter::Tag(tag_id), false);
+        let by_tag = filter_all_tasks(
+            tasks.clone(),
+            "",
+            AllStatusFilter::Active,
+            false,
+            TagFilter::Tag(tag_id),
+        );
         assert_eq!(
             by_tag.iter().map(|task| task.id).collect::<Vec<_>>(),
             vec![alpha.id]
@@ -10980,13 +11382,13 @@ mod tests {
         let missing_tag = filter_all_tasks(
             tasks.clone(),
             "",
+            AllStatusFilter::All,
             false,
             TagFilter::Tag(Uuid::from_u128(99)),
-            false,
         );
         assert!(missing_tag.is_empty());
         assert_eq!(
-            filter_all_tasks(tasks, "   ", false, TagFilter::All, false).len(),
+            filter_all_tasks(tasks, "   ", AllStatusFilter::All, false, TagFilter::All).len(),
             3
         );
     }
@@ -11133,6 +11535,145 @@ mod tests {
             date_mask_order(Lang::En, DateFormat::Ymd),
             [DateSegment::Year, DateSegment::Month, DateSegment::Day]
         );
+    }
+
+    #[test]
+    fn calendar_day_marker_reports_empty_pending_and_done_days() {
+        let task = plain_task("Task", 0);
+        let view = |completed: bool| TaskView {
+            task: task.clone(),
+            completed,
+            completed_at: None,
+            is_overdue: false,
+        };
+        let today = date(2026, 12, 14);
+        let empty = DayView {
+            date: today,
+            tasks: Vec::new(),
+            completed_count: 0,
+            total_count: 0,
+        };
+        assert_eq!(calendar_day_marker(&empty, today, today), None);
+        let pending = DayView {
+            date: today,
+            tasks: vec![view(true), view(false)],
+            completed_count: 1,
+            total_count: 2,
+        };
+        assert_eq!(
+            calendar_day_marker(&pending, today, today),
+            Some(CalendarMarker::Pending)
+        );
+        let done = DayView {
+            date: today,
+            tasks: vec![view(true)],
+            completed_count: 1,
+            total_count: 1,
+        };
+        assert_eq!(
+            calendar_day_marker(&done, today, today),
+            Some(CalendarMarker::Done)
+        );
+        let tomorrow = date(2026, 12, 15);
+        let upcoming = DayView {
+            date: tomorrow,
+            tasks: vec![view(false)],
+            completed_count: 0,
+            total_count: 1,
+        };
+        assert_eq!(
+            calendar_day_marker(&upcoming, tomorrow, today),
+            Some(CalendarMarker::Upcoming)
+        );
+    }
+
+    #[test]
+    fn calendar_markers_cover_late_one_offs_future_days_and_today_overrides() {
+        use crate::domain::engine::{set_one_off_completed, set_recurring_completed};
+        use crate::domain::models::Task;
+        let today = date(2026, 12, 15);
+        let mut data = AppData::default();
+        let daily = Task::new("Daily", RecurrenceRule::Daily, date(2026, 12, 12), None, 0);
+        let daily_id = daily.id;
+        let late = Task::new(
+            "Late",
+            RecurrenceRule::Once {
+                date: Some(date(2026, 12, 11)),
+            },
+            date(2026, 12, 11),
+            None,
+            1,
+        );
+        let late_id = late.id;
+        data.tasks.extend([daily, late]);
+        for day in [13, 14, 15] {
+            set_recurring_completed(&mut data, daily_id, date(2026, 12, day), true);
+        }
+        set_one_off_completed(&mut data, late_id, date(2026, 12, 14), true);
+
+        let markers = calendar_markers(&data, 2026, 12, today, &HashSet::new());
+        assert_eq!(
+            markers.get(&date(2026, 12, 11)),
+            Some(&CalendarMarker::Done),
+            "late-completed one-off stays marked on its due date"
+        );
+        assert_eq!(
+            markers.get(&date(2026, 12, 12)),
+            Some(&CalendarMarker::Pending)
+        );
+        assert_eq!(
+            markers.get(&date(2026, 12, 13)),
+            Some(&CalendarMarker::Done)
+        );
+        assert_eq!(
+            markers.get(&date(2026, 12, 16)),
+            Some(&CalendarMarker::Upcoming)
+        );
+        assert_eq!(markers.get(&date(2026, 12, 10)), None);
+
+        let mut carried = AppData::default();
+        let overdue = Task::new(
+            "Overdue",
+            RecurrenceRule::Once {
+                date: Some(date(2026, 12, 14)),
+            },
+            date(2026, 12, 14),
+            None,
+            0,
+        );
+        let undated = Task::new(
+            "Undated",
+            RecurrenceRule::Once { date: None },
+            date(2026, 12, 1),
+            None,
+            1,
+        );
+        carried.tasks.extend([overdue, undated]);
+        let markers = calendar_markers(&carried, 2026, 12, today, &HashSet::new());
+        assert_eq!(
+            markers.get(&date(2026, 12, 14)),
+            Some(&CalendarMarker::Pending)
+        );
+        assert_eq!(
+            markers.get(&date(2026, 12, 15)),
+            Some(&CalendarMarker::Pending),
+            "today shows carried-over/undated one-off tasks"
+        );
+        assert_eq!(markers.get(&date(2026, 12, 16)), None);
+    }
+
+    #[test]
+    fn settings_scroll_key_maps_every_tab_and_section_uniquely() {
+        let keys = [
+            settings_scroll_key(SettingsTab::General, GeneralSection::Appearance),
+            settings_scroll_key(SettingsTab::General, GeneralSection::Tasks),
+            settings_scroll_key(SettingsTab::General, GeneralSection::Reminders),
+            settings_scroll_key(SettingsTab::Window, GeneralSection::Appearance),
+            settings_scroll_key(SettingsTab::Tags, GeneralSection::Appearance),
+            settings_scroll_key(SettingsTab::System, GeneralSection::Appearance),
+        ];
+        let unique: HashSet<&str> = keys.into_iter().collect();
+        assert_eq!(unique.len(), keys.len());
     }
 
     #[test]
